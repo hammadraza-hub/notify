@@ -1,0 +1,86 @@
+import { NativeModule, requireOptionalNativeModule } from 'expo';
+
+export type DeviceState = {
+  access: boolean;
+  connected: boolean;
+  posting: boolean;
+  reminderPosting: boolean;
+  exact: boolean;
+  fullScreen: boolean;
+  fullScreenAllowed: boolean;
+  enabled: boolean;
+  allApps: boolean;
+  showReminders: boolean;
+  selected: string[];
+  keywords: string[];
+};
+
+export type WatchedApp = { package: string; name: string };
+export type HistoryEntry = {
+  id: number;
+  source: string;
+  app: string;
+  title: string;
+  body: string;
+  received: number;
+  matched: string | null;
+  outcome: 'saved' | 'matched' | 'alerted' | 'blocked';
+};
+export type ReminderItem = {
+  id: number;
+  title: string;
+  source: string | null;
+  due: number;
+  loud: boolean;
+  state: 'scheduled' | 'due' | 'done';
+};
+export type ReminderDraft = { title: string; due: number; loud: boolean; source?: string };
+export type MonitorOptions = Partial<Pick<DeviceState, 'enabled' | 'allApps' | 'selected' | 'fullScreen'>> & {
+  keywords?: string;
+};
+
+export type DeviceAction =
+  | 'listenerSettings'
+  | 'postingPermission'
+  | 'exactSettings'
+  | 'fullScreenSettings'
+  | 'testAlarm'
+  | 'openSource';
+
+declare class PriorityAlertsModule extends NativeModule<{ onChanged: () => void }> {
+  getState(): Promise<DeviceState>;
+  storeAction(action: string, args: string): Promise<unknown>;
+  deviceAction(action: DeviceAction, source: string | null): Promise<boolean>;
+  pickReminderDate(initial: number): Promise<number | null>;
+}
+
+const nativeModule = requireOptionalNativeModule<PriorityAlertsModule>('PriorityAlerts');
+
+function requireModule() {
+  if (!nativeModule) {
+    throw new Error('Priority Alerts needs its Android build to access notifications.');
+  }
+  return nativeModule;
+}
+
+function store<T>(action: string, args: Record<string, unknown> = {}) {
+  return requireModule().storeAction(action, JSON.stringify(args)) as Promise<T>;
+}
+
+export const alerts = {
+  supported: Boolean(nativeModule),
+  state: () => requireModule().getState(),
+  subscribe: (callback: () => void) => nativeModule?.addListener('onChanged', callback),
+  device: (action: DeviceAction, source: string | null = null) => requireModule().deviceAction(action, source),
+  pickReminderDate: (initial: number) => requireModule().pickReminderDate(initial),
+  apps: () => store<WatchedApp[]>('apps'),
+  history: (query: string, offset: number) => store<HistoryEntry[]>('history', { query, offset, limit: 50 }),
+  reminders: () => store<ReminderItem[]>('reminders'),
+  configure: (options: MonitorOptions) => store<boolean>('configure', options),
+  clearHistory: () => store<boolean>('clearHistory'),
+  deleteHistory: (id: number) => store<boolean>('deleteHistory', { id }),
+  schedule: (draft: ReminderDraft) => store<{ exact: boolean }>('newReminder', draft),
+  snooze: (id: number) => store<{ exact: boolean }>('snoozeReminder', { id }),
+  complete: (id: number) => store<boolean>('finishReminder', { id }),
+  deleteReminder: (id: number) => store<boolean>('deleteReminder', { id }),
+};

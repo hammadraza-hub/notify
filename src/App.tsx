@@ -1,0 +1,545 @@
+import '../global.css';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, Pressable, RefreshControl, ScrollView, StatusBar, Switch, Text, TextInput, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { AppPicker, KeywordsEditor, ReminderEditor } from './forms';
+import {
+  alerts,
+  type DeviceAction,
+  type DeviceState,
+  type HistoryEntry,
+  type MonitorOptions,
+  type ReminderDraft,
+  type ReminderItem,
+} from './native';
+import { Button, Card, Empty, Icon, SectionTitle, Sheet, colors, dateLabel, type IconName } from './ui';
+
+type Tab = 'monitor' | 'history' | 'reminders';
+type Editor =
+  | { kind: 'apps' }
+  | { kind: 'keywords' }
+  | { kind: 'notification'; entry: HistoryEntry }
+  | { kind: 'reminder'; entry?: HistoryEntry };
+
+const tabs: { id: Tab; label: string; icon: IconName }[] = [
+  { id: 'monitor', label: 'Monitor', icon: 'activity' },
+  { id: 'history', label: 'History', icon: 'inbox' },
+  { id: 'reminders', label: 'Reminders', icon: 'clock' },
+];
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <StatusBar barStyle="dark-content" />
+      <Dashboard />
+    </SafeAreaProvider>
+  );
+}
+
+function Dashboard() {
+  const insets = useSafeAreaInsets();
+  const [tab, setTab] = useState<Tab>('monitor');
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [state, setState] = useState<DeviceState | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [notice, setNotice] = useState('');
+  const [configuring, setConfiguring] = useState(false);
+  const generation = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setFilter(query), 200);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const refresh = useCallback(async () => {
+    if (!alerts.supported) return;
+    const stamp = ++generation.current;
+    try {
+      const device = await alerts.state();
+      if (device.showReminders) setTab('reminders');
+      if (stamp !== generation.current) return;
+      setState(device);
+      const [rows, tasks] = await Promise.all([alerts.history(filter, page * 50), alerts.reminders()]);
+      if (stamp !== generation.current) return;
+      setHistory(rows);
+      setReminders(tasks);
+      setFailure('');
+    } catch (error) {
+      if (stamp === generation.current) {
+        setFailure(error instanceof Error ? error.message : 'Could not load Priority Alerts.');
+      }
+    }
+  }, [filter, page]);
+
+  useEffect(() => {
+    void refresh();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const queueRefresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void refresh(), 150);
+    };
+    const events = alerts.subscribe(queueRefresh);
+    const lifecycle = AppState.addEventListener('change', (status) => {
+      if (status === 'active') queueRefresh();
+    });
+    return () => {
+      generation.current++;
+      clearTimeout(timer);
+      events?.remove();
+      lifecycle.remove();
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 4200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  async function pullToRefresh() {
+    setRefreshing(true);
+    await refresh();
+    setRefreshing(false);
+  }
+
+  async function action(run: () => Promise<unknown>, message = '') {
+    try {
+      const result = await run();
+      const delivery = result as { exact?: boolean } | null;
+      if (delivery?.exact === false) {
+        setNotice('Reminder saved. Android may deliver it late.');
+      } else if (message) {
+        setNotice(message);
+      }
+      void refresh();
+      return true;
+    } catch (error) {
+      Alert.alert('Could not complete this action', error instanceof Error ? error.message : 'Please try again.');
+      return false;
+    }
+  }
+
+  function device(name: DeviceAction, source?: string) {
+    return action(async () => {
+      if (!await alerts.device(name, source ?? null)) throw new Error('The source app is unavailable.');
+    });
+  }
+
+  async function configure(options: MonitorOptions) {
+    if (configuring) return false;
+    setConfiguring(true);
+    try {
+      const saved = await action(() => alerts.configure(options));
+      if (saved && options.fullScreen && state?.fullScreenAllowed === false) {
+        void device('fullScreenSettings');
+      }
+      return saved;
+    } finally {
+      setConfiguring(false);
+    }
+  }
+
+  function clearHistory() {
+    Alert.alert('Clear saved history?', 'Your reminders will stay scheduled.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Clear history',
+        style: 'destructive',
+        onPress: () => {
+          setPage(0);
+          void action(() => alerts.clearHistory(), 'History cleared.');
+        },
+      },
+    ]);
+  }
+
+  function reminderActions(item: ReminderItem) {
+    const remove = () => {
+      Alert.alert('Delete reminder?', item.title, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => void action(() => alerts.deleteReminder(item.id), 'Reminder deleted.') },
+      ]);
+    };
+    if (item.state === 'done') {
+      remove();
+      return;
+    }
+    Alert.alert(item.title, dateLabel(item.due), [
+      { text: 'Remind in 5 min', onPress: () => void action(() => alerts.snooze(item.id), 'Reminder rescheduled.') },
+      { text: 'Mark done', onPress: () => void action(() => alerts.complete(item.id), 'Reminder marked done.') },
+      { text: 'Delete', style: 'destructive', onPress: remove },
+    ], { cancelable: true });
+  }
+
+  function closeEditor() { setEditor(null); }
+
+  return (
+    <View className="flex-1 bg-surface" style={{ paddingTop: insets.top }}>
+      <View className="flex-row items-center gap-3 border-b border-outline bg-white px-5 py-3.5">
+        <View className="size-10 items-center justify-center rounded-[14px] bg-brand">
+          <Icon name="zap" size={21} color={colors.brandInk} />
+        </View>
+        <Text accessibilityRole="header" className="flex-1 text-xl font-extrabold tracking-tight text-ink">
+          {tab === 'monitor' ? 'Priority Alerts' : tabs.find((item) => item.id === tab)?.label}
+        </Text>
+        {state && tab === 'history' && (history.length > 0 || query || page > 0) ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Clear saved history" onPress={clearHistory} className="size-10 items-center justify-center rounded-xl bg-surface">
+            <Icon name="trash-2" size={18} color={colors.muted} />
+          </Pressable>
+        ) : null}
+        {state && tab === 'reminders' ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="New reminder" onPress={() => setEditor({ kind: 'reminder' })} className="size-10 items-center justify-center rounded-xl bg-brand">
+            <Icon name="plus" size={22} color={colors.brandInk} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {!alerts.supported ? (
+        <View className="p-5">
+          <Empty icon="smartphone" title="Android build required" detail="Install the Priority Alerts Android build to access notification history and reminders." />
+        </View>
+      ) : !state ? (
+        <View className="flex-1 items-center justify-center gap-3 p-5">
+          {failure ? (
+            <>
+              <Text accessibilityRole="alert" className="text-center text-muted">{failure}</Text>
+              <Button label="Retry" onPress={refresh} />
+            </>
+          ) : <ActivityIndicator color={colors.brandDark} accessibilityLabel="Loading Priority Alerts" />}
+        </View>
+      ) : (
+        <ScrollView
+          key={tab}
+          keyboardShouldPersistTaps="handled"
+          className="flex-1"
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 24 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} colors={[colors.brandDark]} />}
+        >
+          {failure ? (
+            <View className="mb-3 gap-2 rounded-2xl bg-caution-soft p-4">
+              <Text accessibilityRole="alert" className="text-sm text-caution">{failure}</Text>
+              <Button label="Retry" onPress={refresh} variant="quiet" />
+            </View>
+          ) : null}
+          {tab === 'monitor' ? (
+            <Monitor
+              state={state}
+              configuring={configuring}
+              configure={configure}
+              onApps={() => setEditor({ kind: 'apps' })}
+              onKeywords={() => setEditor({ kind: 'keywords' })}
+              device={device}
+            />
+          ) : tab === 'history' ? (
+            <History
+              entries={history}
+              query={query}
+              page={page}
+              changeQuery={(value) => { setPage(0); setQuery(value); }}
+              changePage={setPage}
+              open={(entry) => setEditor({ kind: 'notification', entry })}
+            />
+          ) : (
+            <Reminders state={state} entries={reminders} open={reminderActions} onNew={() => setEditor({ kind: 'reminder' })} />
+          )}
+        </ScrollView>
+      )}
+
+      {notice ? (
+        <View className="border-t border-outline bg-brand-soft px-5 py-3">
+          <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-brand-ink">{notice}</Text>
+        </View>
+      ) : null}
+      <View className="flex-row gap-2 border-t border-outline bg-white px-4 pt-2" style={{ paddingBottom: Math.max(10, insets.bottom) }}>
+        {tabs.map((item) => {
+          const active = tab === item.id;
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => setTab(item.id)}
+              className="min-h-13 flex-1 items-center justify-center gap-1 rounded-xl"
+            >
+              <View className={`min-w-14 items-center rounded-2xl px-4 py-1.5 ${active ? 'bg-brand-soft' : ''}`}>
+                <Icon name={item.icon} size={19} color={active ? colors.brandDark : colors.muted} />
+              </View>
+              <Text className={`text-xs font-bold ${active ? 'text-brand-dark' : 'text-muted'}`}>{item.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {editor?.kind === 'apps' && state && <AppPicker state={state} close={closeEditor} configure={configure} />}
+      {editor?.kind === 'keywords' && state && <KeywordsEditor state={state} close={closeEditor} configure={configure} />}
+      {editor?.kind === 'reminder' && state && (
+        <ReminderEditor state={state} entry={editor.entry} close={closeEditor} schedule={(draft: ReminderDraft) => action(() => alerts.schedule(draft), 'Reminder scheduled.')} />
+      )}
+      {editor?.kind === 'notification' && (
+        <HistoryDetail
+          entry={editor.entry}
+          close={closeEditor}
+          remind={(entry) => setEditor({ kind: 'reminder', entry })}
+          openSource={(entry) => { closeEditor(); void device('openSource', entry.source); }}
+          deleteEntry={(entry) => {
+            Alert.alert('Delete saved notification?', 'This removes the entry from History.', [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Delete', style: 'destructive', onPress: () => { closeEditor(); void action(() => alerts.deleteHistory(entry.id)); } },
+            ]);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+function Monitor({ state, configuring, configure, onApps, onKeywords, device }: {
+  state: DeviceState;
+  configuring: boolean;
+  configure: (options: MonitorOptions) => Promise<boolean>;
+  onApps: () => void;
+  onKeywords: () => void;
+  device: (action: DeviceAction) => Promise<boolean>;
+}) {
+  const watching = state.access && state.enabled && state.connected;
+  const selection = state.allApps ? 'All eligible apps' : state.selected.length ? `${state.selected.length} selected` : 'Choose apps to watch';
+  const status = !state.access ? 'Set up monitoring'
+    : watching ? 'Monitoring is on' : state.enabled ? 'Connecting to Android' : 'Monitoring is paused';
+
+  return (
+    <View className="gap-5">
+      <View className="overflow-hidden rounded-[26px] bg-brand px-5 pb-5 pt-4">
+        <View pointerEvents="none" className="absolute -right-14 -top-16 size-44 rounded-full border border-brand-ink/20" />
+        <View pointerEvents="none" className="absolute -right-20 -top-24 size-60 rounded-full border border-brand-ink/20" />
+        <View className="flex-row items-center justify-between">
+          <View className="size-11 items-center justify-center rounded-2xl bg-brand-ink">
+            <Icon name="activity" size={21} color="white" />
+          </View>
+          <Switch
+            accessibilityLabel="Monitor notifications"
+            value={state.enabled}
+            onValueChange={(enabled) => {
+              if (enabled && !state.allApps && state.selected.length === 0) onApps();
+              else void configure({ enabled });
+            }}
+            disabled={configuring}
+            thumbColor={colors.surface}
+            trackColor={{ false: '#48853c', true: colors.brandInk }}
+          />
+        </View>
+        <Text accessibilityRole="header" className="mt-3 text-[26px] leading-8 font-extrabold tracking-tight text-brand-ink">{status}</Text>
+        <Text className="mt-1.5 text-sm leading-5 text-brand-ink">
+          {!state.access ? 'Allow notification access to detect urgent messages and save the notifications you choose.'
+            : watching ? selection : state.enabled ? 'Check Notification Access if Android stays disconnected.'
+            : 'Turn on monitoring to save notifications and check for urgent keywords.'}
+        </Text>
+        {!state.access || (state.enabled && !state.connected) ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void device('listenerSettings')}
+            className="mt-4 min-h-11 flex-row items-center gap-2 self-start rounded-xl bg-brand-ink px-4 py-2.5 active:opacity-80"
+          >
+            <Text className="text-sm font-bold text-white">{state.access ? 'Check notification access' : 'Allow notification access'}</Text>
+            <Icon name="arrow-up-right" size={16} color="white" />
+          </Pressable>
+        ) : null}
+      </View>
+      <View>
+        <SectionTitle>Monitoring</SectionTitle>
+        <Card>
+          <SettingRow icon="layers" title="Watched apps" detail={selection} onPress={onApps} />
+          <View className="ml-14 h-px bg-outline" />
+          <SettingRow
+            icon="hash"
+            title="Urgent keywords"
+            detail={state.keywords.length ? state.keywords.join(' · ') : 'History only'}
+            onPress={onKeywords}
+          />
+        </Card>
+      </View>
+      <View>
+        <SectionTitle>Alerts and reminders</SectionTitle>
+        <Card>
+          <SettingRow
+            icon="bell"
+            title="Android notifications"
+            detail={state.posting && state.reminderPosting ? 'Allowed' : 'Allow sounds and reminder notifications'}
+            onPress={() => void device('postingPermission')}
+          />
+          <View className="ml-14 h-px bg-outline" />
+          <SettingRow
+            icon="maximize"
+            title="Full-screen alarm"
+            detail={state.fullScreen && !state.fullScreenAllowed ? 'Android approval required' : 'When supported on the lock screen'}
+            toggle={<Switch
+              accessibilityLabel="Full-screen alarm"
+              value={state.fullScreen}
+              disabled={configuring}
+              onValueChange={(value) => void configure({ fullScreen: value })}
+              trackColor={{ true: colors.brand }}
+            />}
+          />
+          {state.fullScreen && !state.fullScreenAllowed ? (
+            <SettingRow icon="external-link" title="Open full-screen settings" onPress={() => void device('fullScreenSettings')} />
+          ) : null}
+          <View className="ml-14 h-px bg-outline" />
+          <SettingRow
+            icon="clock"
+            title="Exact reminders"
+            detail={state.exact ? 'Allowed' : 'Reminders may arrive late without access'}
+            onPress={() => void device('exactSettings')}
+          />
+        </Card>
+      </View>
+      <Button label="Test alarm sound" icon="volume-2" variant="quiet" onPress={() => void device('testAlarm')} />
+    </View>
+  );
+}
+
+function SettingRow({ icon, title, detail, onPress, toggle }: {
+  icon: IconName;
+  title: string;
+  detail?: string;
+  onPress?: () => void;
+  toggle?: React.ReactNode;
+}) {
+  const content = (
+    <>
+      <View className="size-8 items-center justify-center rounded-[11px] bg-brand-soft">
+        <Icon name={icon} size={16} color={colors.brandDark} />
+      </View>
+      <View className="min-w-0 flex-1 gap-1">
+        <Text className="text-sm font-bold text-ink">{title}</Text>
+        {detail ? <Text numberOfLines={2} className="text-xs leading-4 text-muted">{detail}</Text> : null}
+      </View>
+      {toggle ?? <Icon name="chevron-right" size={18} color={colors.muted} />}
+    </>
+  );
+  const layout = 'min-h-16 flex-row items-center gap-3 px-4 py-3';
+  return onPress
+    ? <Pressable accessibilityRole="button" onPress={onPress} className={`${layout} active:bg-surface`}>{content}</Pressable>
+    : <View className={layout}>{content}</View>;
+}
+
+function History({ entries, query, page, changeQuery, changePage, open }: {
+  entries: HistoryEntry[];
+  query: string;
+  page: number;
+  changeQuery: (value: string) => void;
+  changePage: (value: number) => void;
+  open: (entry: HistoryEntry) => void;
+}) {
+  return (
+    <View className="gap-3">
+      <View className="min-h-12 flex-row items-center gap-3 rounded-2xl border border-outline bg-white px-4">
+        <Icon name="search" color={colors.muted} size={18} />
+        <TextInput
+          accessibilityLabel="Search captured notifications"
+          autoCapitalize="none"
+          value={query}
+          onChangeText={changeQuery}
+          placeholder="Search messages or apps"
+          placeholderTextColor={colors.muted}
+          className="min-h-12 flex-1 text-base text-ink"
+        />
+      </View>
+      <Text className="ml-1 text-xs font-medium text-muted">Stored on this phone for up to 7 days.</Text>
+      {entries.length === 0 && <Empty icon="inbox" title="No notifications found" detail={query ? 'Try a different search.' : 'Notifications from watched apps will appear here.'} />}
+      {entries.map((entry) => (
+        <Card key={entry.id}>
+          <Pressable accessibilityRole="button" onPress={() => open(entry)} className="flex-row items-start gap-3 p-4 active:bg-surface">
+            <View className={`size-9 items-center justify-center rounded-xl ${entry.matched ? 'bg-brand' : 'bg-brand-soft'}`}>
+              <Icon name={entry.matched ? 'zap' : 'bell'} size={17} color={colors.brandInk} />
+            </View>
+            <View className="flex-1 gap-1">
+              <Text className="text-sm font-bold text-ink" numberOfLines={1}>{entry.title || entry.app}</Text>
+              <Text className="text-xs text-muted" numberOfLines={1}>{entry.app} · {dateLabel(entry.received)}</Text>
+              {entry.body ? <Text className="text-sm leading-5 text-muted" numberOfLines={2}>{entry.body}</Text> : null}
+              {entry.outcome === 'blocked' ? <Text className="text-xs font-semibold text-caution">Alert blocked</Text> : null}
+            </View>
+            <Icon name="chevron-right" size={16} color={colors.muted} />
+          </Pressable>
+        </Card>
+      ))}
+      {page > 0 || entries.length === 50 ? (
+        <View className="flex-row items-center justify-between gap-2">
+          <Button label="Previous" variant="quiet" disabled={page === 0} onPress={() => changePage(page - 1)} />
+          <Text className="text-xs text-muted">Page {page + 1}</Text>
+          <Button label="Next" variant="quiet" disabled={entries.length < 50 || page >= 39} onPress={() => changePage(page + 1)} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function HistoryDetail({ entry, close, remind, openSource, deleteEntry }: {
+  entry: HistoryEntry;
+  close: () => void;
+  remind: (entry: HistoryEntry) => void;
+  openSource: (entry: HistoryEntry) => void;
+  deleteEntry: (entry: HistoryEntry) => void;
+}) {
+  return (
+    <Sheet title={entry.title || 'Notification'} close={close}>
+      <View className="gap-3">
+        <Text className="text-xs text-muted">{entry.app} · {dateLabel(entry.received)}</Text>
+        {entry.body ? <Text selectable className="text-base leading-6 text-ink">{entry.body}</Text> : null}
+        {entry.matched ? (
+          <Text className="rounded-xl bg-brand-soft px-3 py-2 text-sm text-brand-ink">
+            Matched “{entry.matched}”. {entry.outcome === 'alerted' ? 'Alert posted.' : 'Alert unavailable.'}
+          </Text>
+        ) : null}
+        <Button label="Remind later" icon="clock" onPress={() => remind(entry)} />
+        <Button label="Open source app" icon="external-link" onPress={() => openSource(entry)} variant="quiet" />
+        <Button label="Delete entry" icon="trash-2" onPress={() => deleteEntry(entry)} variant="danger" />
+      </View>
+    </Sheet>
+  );
+}
+
+function Reminders({ state, entries, open, onNew }: {
+  state: DeviceState;
+  entries: ReminderItem[];
+  open: (item: ReminderItem) => void;
+  onNew: () => void;
+}) {
+  return (
+    <View className="gap-3">
+      {!state.reminderPosting || !state.posting ? (
+        <Text className="rounded-2xl bg-caution-soft p-4 text-sm leading-5 text-caution">
+          Check Android notifications in Monitor to make sure reminder alerts can appear.
+        </Text>
+      ) : null}
+      {entries.length === 0 ? (
+        <>
+          <Empty icon="clock" title="No reminders yet" detail="Set a reminder here or open a saved notification to follow up later." />
+          <Button label="New reminder" icon="plus" onPress={onNew} />
+        </>
+      ) : entries.map((item) => {
+        const status = item.state === 'done' ? 'Done' : item.state === 'due' || item.due <= Date.now() ? 'Due' : 'Scheduled';
+        return (
+          <Card key={item.id}>
+            <Pressable accessibilityRole="button" onPress={() => open(item)} className="min-h-17 flex-row items-center gap-3 p-4 active:bg-surface">
+              <View className="size-9 items-center justify-center rounded-xl bg-brand-soft">
+                <Icon name={status === 'Done' ? 'check' : item.loud ? 'volume-2' : 'clock'} size={17} color={colors.brandDark} />
+              </View>
+              <View className="flex-1 gap-1">
+                <Text className="text-sm font-bold text-ink">{item.title}</Text>
+                <Text className={`text-xs ${status === 'Due' ? 'text-caution' : 'text-muted'}`}>{status} · {dateLabel(item.due)}</Text>
+              </View>
+              <Icon name="more-vertical" size={18} color={colors.muted} />
+            </Pressable>
+          </Card>
+        );
+      })}
+    </View>
+  );
+}

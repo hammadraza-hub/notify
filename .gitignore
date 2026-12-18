@@ -15,3 +15,8 @@ android/.local-debug.keystore
 *.aab
 .env
 .env.*
+node_modules/
+.expo/
+dist/
+android/app/.kotlin/
+modules/*/android/build/

@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Priority Alerts",
+    "slug": "priority-alerts",
+    "version": "0.2.0",
+    "platforms": ["android"],
+    "android": {
+      "package": "com.priorityalerts.mobile",
+      "versionCode": 2
+    }
+  }
+}
