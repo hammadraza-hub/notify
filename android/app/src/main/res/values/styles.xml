@@ -1,11 +1,12 @@
-<resources>
-    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F4F6F1</item>
-        <item name="android:colorAccent">#275F50</item>
-        <item name="android:windowLightStatusBar">true</item>
-    </style>
-    <style name="RingingTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#142920</item>
-        <item name="android:colorAccent">#D9EF88</item>
-    </style>
+<resources xmlns:tools="http://schemas.android.com/tools">
+  <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+    <item name="colorPrimary">@color/colorPrimary</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+  </style>
+  <style name="Theme.App.SplashScreen" parent="AppTheme">
+    <item name="android:windowBackground">@color/splashscreen_background</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_priority</item>
+  </style>
 </resources>

@@ -18,6 +18,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.priorityalerts.bridge.R
 
 class RingingActivity : Activity() {
     companion object {
@@ -35,8 +36,9 @@ class RingingActivity : Activity() {
         }
     }
 
-    private val green = Color.rgb(20, 41, 32)
-    private val lime = Color.rgb(217, 239, 136)
+    private val backgroundColor = Color.rgb(23, 34, 23)
+    private val brandGreen = Color.rgb(20, 168, 0)
+    private val brandInk = Color.rgb(9, 40, 4)
     private var payload: AlarmPayload? = null
     private var player: MediaPlayer? = null
     private val timer = Handler(Looper.getMainLooper())
@@ -66,14 +68,14 @@ class RingingActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(26), dp(44), dp(26), dp(38))
-            setBackgroundColor(green)
+            setBackgroundColor(backgroundColor)
         }
         root.addView(TextView(this).apply {
             text = "PRIORITY ALERTS"
             textSize = 13f
             letterSpacing = 0.2f
             gravity = Gravity.CENTER
-            setTextColor(lime)
+            setTextColor(brandGreen)
             typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
@@ -102,12 +104,12 @@ class RingingActivity : Activity() {
         textSize = 17f
         isAllCaps = false
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(if (strong) green else Color.WHITE)
+        setTextColor(if (strong) brandInk else Color.WHITE)
         background = GradientDrawable().apply {
             cornerRadius = dp(16).toFloat()
-            setColor(if (strong) lime else Color.rgb(48, 75, 61))
+            setColor(if (strong) brandGreen else Color.rgb(47, 64, 45))
         }
-        backgroundTintList = ColorStateList.valueOf(if (strong) lime else Color.rgb(48, 75, 61))
+        backgroundTintList = ColorStateList.valueOf(if (strong) brandGreen else Color.rgb(47, 64, 45))
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
             topMargin = dp(12)
         }

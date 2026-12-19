@@ -1,44 +1,42 @@
 # Priority Alerts
 
-Android 8+ (API 26) Flutter app for notification alarms, searchable local history, and reminders. The interface is built in Flutter. Kotlin receives Android notifications and schedules alerts even when the Flutter screen is closed, subject to Android’s permissions and background behavior.
+Priority Alerts is an Android app for monitoring notifications, sounding alarms for urgent keywords, keeping a searchable history, and scheduling reminders. The React Native screens use NativeWind 5 and Tailwind CSS 4. The primary Upwork logo green is `#14A800`. The Android notification listener and alarms are implemented in Kotlin.
 
-## Phone par try karo
+## Run locally
 
-1. Install the preview APK on an Android test phone. It uses a development signing key and an original interface.
-2. Open **Priority Alerts → Monitor → Allow notification access**. Android’s settings page will let you grant or revoke access. **Android notifications** is a separate permission for showing alarms and reminders.
-3. Open **Watched apps**. Select WhatsApp or another app, or explicitly enable **Watch all eligible apps**. Monitoring starts on the first saved selection. Check the switch if monitoring was previously paused.
-4. Check **Urgent keywords**. The defaults are `urgent`, `asap`, and `emergency`. Add words or phrases separated by commas.
-5. Send a regular notification and a second message containing `urgent` from another device. Both should appear under **History**, and the matching message should post an urgent alarm notification if permitted.
-6. Open the saved entry and select **Remind later**. Schedule a one-minute reminder for a quick test. You can also create one directly in **Reminders**. **Exact reminders** in Monitor controls whether the app can request precise delivery.
+Use Node.js 22.13 or newer, JDK 17, and Android Studio with the Android SDK and NDK required by Expo SDK 57. The checked-in `android/` project includes app-specific integration. Build that project to use the notification listener and alarms.
 
-**Test alarm sound** opens the local alarm player. A real message from a watched app tests the listener, keyword matching, and Android notification delivery together. A matching alert first uses Android’s alarm notification channel. Opening the alert shows a looping alarm screen with **Dismiss**, **Snooze 5 minutes**, and, when available, **Open source app**. You can opt into a lock-screen alarm in Monitor. Android decides whether it can open full-screen based on special access, device state, and device rules. When full-screen is unavailable the urgent notification is the fallback. Alarm volume, Do Not Disturb, and channel settings affect the audible result.
-
-If Android restricts notification access for a sideloaded APK, test with a developer installation using `flutter run` on your own test device. The app checks only the content Android includes in each notification. Hidden previews, notifications blocked by Android or the source app, redacted sensitive text, and old messages that never reached the listener are outside this capture flow.
-
-## Data
-
-- New eligible notifications from watched apps are stored on the device for up to 7 days, capped at the latest 2,000. History cleanup runs on capture and when opening History. Search supports app, title, and message text.
-- You choose the watched apps. Other apps are discarded before persistence. Group summaries, ongoing media/progress items, and the app’s own notifications are ignored. Short-lived deduplication prevents repeated updates from sounding multiple times.
-- Clear saved notifications from **History → menu → Clear history**. Reminders have their own list and deletion controls. The app stores the reminder name you enter, with an optional reference to the source app.
-- No account, backend, or analytics. The release manifest has no internet permission. The app database and preferences are excluded from Android backup and transfer.
-
-## Build from source
-
-Install [Flutter](https://docs.flutter.dev/install) and the Android SDK for Flutter development. This prototype was set up with Flutter 3.35.7, Dart 3.9.2, JDK 17, and Android SDK 36. Extract the source into a short path on Windows to reduce Gradle path-length issues. Open a terminal in the extracted project:
-
-```powershell
-flutter pub get
-flutter analyze
-flutter test
-flutter run
+```sh
+npm ci
+npm run typecheck
+npm run android
 ```
 
-For an installable local preview:
+`npm start` starts Metro when a development build is already installed. `npm run bundle:android` builds the Android JavaScript bundle and assets.
+
+To build a preview APK on Windows:
 
 ```powershell
-flutter build apk --release
+cd android
+.\gradlew.bat :app:assembleRelease
 ```
 
-The APK is written to `build/app/outputs/flutter-apk/app-release.apk`. This project uses a local development key for preview builds. Configure your own release signing and permanent application ID before publishing or distributing updates.
+The APK is in `android/app/build/outputs/apk/release/`. Add `-PreactNativeArchitectures=arm64-v8a` for a smaller ARM 64-bit preview. Configure your own release key before publishing.
 
-The native bridge uses Flutter MethodChannel and a change stream. Kotlin owns the SQLite database so background events do not depend on a live Flutter engine. The first release pairs a simple keyword list with Android-managed alerts. Full per-contact rule profiles, widget support, and Pro billing are outside this version.
+NativeWind 5 is pinned to `5.0.0-rc.0` with its matching `react-native-css` release candidate. See the [NativeWind setup guide](https://www.nativewind.dev/v5/getting-started/installation) for the tested Expo and Tailwind version combination.
+
+## Test on Android
+
+1. In **Monitor**, grant **Notification Access** and allow the app's Android notifications. These are separate permissions.
+2. Choose **Watched apps** or explicitly enable **Watch all eligible apps**.
+3. Send a normal message and one containing a configured keyword such as `urgent`. Both should appear in **History** if their source notifications are available. The keyword match should post an alert.
+4. Open a saved notification and tap **Remind later**. Schedule for one minute and put the app in the background to check reminder delivery.
+
+Choose **Exact reminders** if precise delivery matters. Full-screen alerts depend on Android permissions and phone settings. The app can only inspect text Android provides in each notification.
+
+## Implementation
+
+- `src/` contains the React Native screens, forms, and typed native bridge. The theme tokens live in `global.css`.
+- `modules/priority-alerts/` contains the local Expo module and Kotlin engine for notification access, alarms, SQLite history, and reminders.
+- Package ID `com.priorityalerts.mobile`, notification listener name, and database are carried over from the Flutter preview. Android updates require the same signing key. Locally, the build uses `android/.local-debug.keystore` when that preview key is available. Keep it private.
+- History and reminders stay on the device. The release manifest excludes internet access and Android backups.

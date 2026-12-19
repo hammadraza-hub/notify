@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import com.priorityalerts.bridge.R
 
 internal data class AlarmPayload(val key: String, val title: String, val source: String?) {
     fun into(intent: Intent) = intent.putExtra("alertKey", key)
@@ -104,9 +105,11 @@ internal object Alerts {
         }
         channels(context)
         if (!canPost(context, reminders)) return
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
-            .setData(uri(payload.key, "open")).putExtra("showReminders", true),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+            launch.setData(uri(payload.key, "open")).putExtra("showReminders", true)
+            launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
         val notification = Notification.Builder(context, reminders)
             .setSmallIcon(R.drawable.ic_status)
             .setContentTitle(item.title)

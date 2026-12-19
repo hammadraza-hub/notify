@@ -13,9 +13,9 @@ import java.util.concurrent.Executors
 internal object Runtime {
     val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    var connected = false
+    @Volatile var connected = false
         private set
-    var changes: (() -> Unit)? = null
+    @Volatile var changes: (() -> Unit)? = null
 
     fun connection(active: Boolean) {
         connected = active

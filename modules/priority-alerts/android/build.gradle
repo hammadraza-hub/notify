@@ -1,0 +1,15 @@
+plugins {
+    id 'com.android.library'
+    id 'expo-module-gradle-plugin'
+}
+
+group = 'com.priorityalerts.bridge'
+version = '0.2.0'
+
+android {
+    namespace 'com.priorityalerts.bridge'
+
+    defaultConfig {
+        versionName project.version.toString()
+    }
+}
