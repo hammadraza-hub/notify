@@ -7,6 +7,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { AppPicker, KeywordsEditor, ReminderEditor } from './forms';
 import {
   alerts,
+  backendCommand,
+  backendHealth,
   type DeviceAction,
   type DeviceState,
   type HistoryEntry,
@@ -16,7 +18,16 @@ import {
 } from './native';
 import { Button, Card, Empty, Icon, SectionTitle, Sheet, colors, dateLabel, type IconName } from './ui';
 
-type Tab = 'monitor' | 'history' | 'reminders';
+type Tab = 'home' | 'history' | 'settings' | 'followUp';
+const filters = ['Pending', 'Scheduled', 'Overdue', 'Done'] as const;
+type FollowUpFilter = typeof filters[number];
+
+function statusOf(item: ReminderItem, now: number): FollowUpFilter {
+  if (item.state === 'done') return 'Done';
+  if (item.state === 'pending' || !item.due) return 'Pending';
+  return item.state === 'due' || item.due <= now ? 'Overdue' : 'Scheduled';
+}
+
 type Editor =
   | { kind: 'apps' }
   | { kind: 'keywords' }
@@ -24,9 +35,10 @@ type Editor =
   | { kind: 'reminder'; entry?: HistoryEntry };
 
 const tabs: { id: Tab; label: string; icon: IconName }[] = [
-  { id: 'monitor', label: 'Monitor', icon: 'activity' },
+  { id: 'home', label: 'Home', icon: 'home' },
+  { id: 'followUp', label: 'Follow Up', icon: 'clock' },
   { id: 'history', label: 'History', icon: 'inbox' },
-  { id: 'reminders', label: 'Reminders', icon: 'clock' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
 export default function App() {
@@ -40,11 +52,25 @@ export default function App() {
 
 function Dashboard() {
   const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<Tab>('monitor');
+  const [tab, setTab] = useState<Tab>('home');
   const [editor, setEditor] = useState<Editor | null>(null);
   const [state, setState] = useState<DeviceState | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [selectedFilter, setSelectedFilter] = useState<FollowUpFilter>('Pending');
+  const [now, setNow] = useState(Date.now);
+  const visible = reminders.filter(item => statusOf(item, now) === selectedFilter);
+
+  useEffect(() => {
+    if (tab !== 'followUp') return;
+    const update = () => setNow(Date.now());
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [tab]);
+
+  const [followUpSheet, setFollowUpSheet] = useState<'menu' | 'rules' | null>(null);
+  const [clearing, setClearing] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -64,7 +90,7 @@ function Dashboard() {
     const stamp = ++generation.current;
     try {
       const device = await alerts.state();
-      if (device.showReminders) setTab('reminders');
+      if (device.showReminders) { setSelectedFilter('Overdue'); setTab('followUp'); }
       if (stamp !== generation.current) return;
       setState(device);
       const [rows, tasks] = await Promise.all([alerts.history(filter, page * 50), alerts.reminders()]);
@@ -161,6 +187,36 @@ function Dashboard() {
     ]);
   }
 
+  async function clearFollowUps(ids: number[]) {
+    setClearing(true);
+    let failed = 0;
+    try {
+      for (const id of ids) {
+        try {
+          if (!await alerts.deleteReminder(id)) failed++;
+        } catch {
+          failed++;
+        }
+      }
+      await refresh();
+      if (failed) {
+        Alert.alert('Clear incomplete', `Could not confirm removal and alarm cancellation for ${failed} of ${ids.length} reminders.`);
+      }
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  function confirmClearFollowUps() {
+    if (clearing || !visible.length) return;
+    const ids = visible.map((item) => item.id);
+    setFollowUpSheet(null);
+    Alert.alert('Clear Follow Up?', `Delete all ${ids.length} items in ${selectedFilter} and cancel their alarms? This cannot be undone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: () => void clearFollowUps(ids) },
+    ]);
+  }
+
   function reminderActions(item: ReminderItem) {
     const remove = () => {
       Alert.alert('Delete reminder?', item.title, [
@@ -172,7 +228,7 @@ function Dashboard() {
       remove();
       return;
     }
-    Alert.alert(item.title, dateLabel(item.due), [
+    Alert.alert(item.title, item.due ? dateLabel(item.due) : 'No scheduled time', [
       { text: 'Remind in 5 min', onPress: () => void action(() => alerts.snooze(item.id), 'Reminder rescheduled.') },
       { text: 'Mark done', onPress: () => void action(() => alerts.complete(item.id), 'Reminder marked done.') },
       { text: 'Delete', style: 'destructive', onPress: remove },
@@ -188,19 +244,45 @@ function Dashboard() {
           <Icon name="zap" size={21} color={colors.brandInk} />
         </View>
         <Text accessibilityRole="header" className="flex-1 text-xl font-extrabold tracking-tight text-ink">
-          {tab === 'monitor' ? 'Priority Alerts' : tabs.find((item) => item.id === tab)?.label}
+          {tab === 'home' ? 'Priority Alerts' : tabs.find((item) => item.id === tab)?.label}
         </Text>
         {state && tab === 'history' && (history.length > 0 || query || page > 0) ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Clear saved history" onPress={clearHistory} className="size-10 items-center justify-center rounded-xl bg-surface">
             <Icon name="trash-2" size={18} color={colors.muted} />
           </Pressable>
         ) : null}
-        {state && tab === 'reminders' ? (
+        {state && tab === 'followUp' ? (
           <Pressable accessibilityRole="button" accessibilityLabel="New reminder" onPress={() => setEditor({ kind: 'reminder' })} className="size-10 items-center justify-center rounded-xl bg-brand">
             <Icon name="plus" size={22} color={colors.brandInk} />
           </Pressable>
         ) : null}
+        {tab === 'followUp' ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Follow Up options"
+            accessibilityState={{ expanded: followUpSheet === 'menu' }}
+            onPress={() => setFollowUpSheet('menu')}
+            className="size-11 items-center justify-center rounded-xl active:bg-surface"
+          >
+            <Icon name="more-vertical" size={22} color={colors.ink} />
+          </Pressable>
+        ) : null}
       </View>
+
+      {tab === 'followUp' && (
+        <View className="flex-row gap-2 px-4 pt-3">
+          {filters.map(label => {
+            const active = selectedFilter === label;
+            return (
+              <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: active }}
+                onPress={() => setSelectedFilter(label)}
+                className={`min-h-11 min-w-0 flex-1 items-center justify-center rounded-full border px-1 ${active ? 'border-brand bg-brand-soft' : 'border-outline bg-white'}`}>
+                <Text numberOfLines={1} adjustsFontSizeToFit className="text-center text-xs font-bold text-ink">{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
 
       {!alerts.supported ? (
         <View className="flex-1 p-5">
@@ -229,8 +311,9 @@ function Dashboard() {
               <Button label="Retry" onPress={refresh} variant="quiet" />
             </View>
           ) : null}
-          {tab === 'monitor' ? (
+          {tab === 'home' || tab === 'settings' ? (
             <Monitor
+              settings={tab === 'settings'}
               state={state}
               configuring={configuring}
               configure={configure}
@@ -248,7 +331,7 @@ function Dashboard() {
               open={(entry) => setEditor({ kind: 'notification', entry })}
             />
           ) : (
-            <Reminders state={state} entries={reminders} open={reminderActions} />
+            <Reminders state={state} entries={visible} filter={selectedFilter} open={reminderActions} />
           )}
         </ScrollView>
       )}
@@ -258,12 +341,31 @@ function Dashboard() {
           <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-brand-ink">{notice}</Text>
         </View>
       ) : null}
+      {followUpSheet ? (
+        <Sheet
+          title={followUpSheet === 'menu' ? 'Follow Up' : 'Follow Up Rules'}
+          close={() => setFollowUpSheet(null)}
+        >
+          {followUpSheet === 'menu' ? (
+            <View className="gap-3">
+              <Button label="Clear" icon="trash-2" variant="danger" disabled={clearing || !visible.length} onPress={confirmClearFollowUps} />
+              <Button label="Follow Up Rules" icon="list" variant="quiet" onPress={() => setFollowUpSheet('rules')} />
+            </View>
+          ) : (
+            <Empty icon="list" title="No rules yet" detail="Your follow-up rules will appear here." />
+          )}
+        </Sheet>
+      ) : null}
       <FloatingNavigation selected={tab} onSelect={setTab} />
 
       {editor?.kind === 'apps' && state && <AppPicker state={state} close={closeEditor} configure={configure} />}
       {editor?.kind === 'keywords' && state && <KeywordsEditor state={state} close={closeEditor} configure={configure} />}
       {editor?.kind === 'reminder' && state && (
-        <ReminderEditor state={state} entry={editor.entry} close={closeEditor} schedule={(draft: ReminderDraft) => action(() => alerts.schedule(draft), 'Reminder scheduled.')} />
+        <ReminderEditor state={state} entry={editor.entry} close={closeEditor} schedule={async (draft: ReminderDraft) => {
+          const saved = await action(() => alerts.schedule(draft), draft.due ? 'Reminder scheduled.' : 'Saved to Pending.');
+          if (saved) setSelectedFilter(draft.due ? 'Scheduled' : 'Pending');
+          return saved;
+        }} />
       )}
       {editor?.kind === 'notification' && (
         <HistoryDetail
@@ -309,7 +411,7 @@ function FloatingNavigation({ selected, onSelect }: {
                 <View className={`size-6 items-center justify-center rounded-full ${active ? 'bg-brand' : ''}`}>
                   <Icon name={item.icon} size={active ? 15 : 18} color={active ? colors.brandInk : colors.muted} />
                 </View>
-                <Text className={`text-center text-xs font-semibold ${active ? 'text-brand-ink' : 'text-muted'}`}>
+                <Text numberOfLines={1} adjustsFontSizeToFit className={`text-center text-xs font-semibold ${active ? 'text-brand-ink' : 'text-muted'}`}>
                   {item.label}
                 </Text>
               </Pressable>
@@ -321,7 +423,8 @@ function FloatingNavigation({ selected, onSelect }: {
   );
 }
 
-function Monitor({ state, configuring, configure, onApps, onKeywords, device }: {
+function Monitor({ settings, state, configuring, configure, onApps, onKeywords, device }: {
+  settings: boolean;
   state: DeviceState;
   configuring: boolean;
   configure: (options: MonitorOptions) => Promise<boolean>;
@@ -329,12 +432,25 @@ function Monitor({ state, configuring, configure, onApps, onKeywords, device }: 
   onKeywords: () => void;
   device: (action: DeviceAction) => Promise<boolean>;
 }) {
+  const [backend, setBackend] = useState("Checking Rust backend...");
+  const [chatSheet, setChatSheet] = useState(false);
+  const [chatName, setChatName] = useState('');
+  const [chatPackage, setChatPackage] = useState('');
+  const [conversationId, setConversationId] = useState('');
+  const [chatStatus, setChatStatus] = useState('');
+  useEffect(() => {
+    backendCommand('watch.chats.get').then((data) => {
+      const chats = (data as { chats?: Array<{ name: string }> }).chats ?? [];
+      if (chats.length) setChatStatus(chats.map((chat) => chat.name).join(', ') + ' watched');
+    }).catch(() => undefined);
+  }, []);
+  useEffect(() => { let mounted = true; backendHealth().then(info => { if (mounted) setBackend(info.engine + " " + info.version + " connected"); }).catch(error => { if (mounted) setBackend(error.message); }); return () => { mounted = false; }; }, []);
   const watching = state.access && state.enabled && state.connected;
   const selection = state.allApps ? 'All eligible apps' : state.selected.length ? `${state.selected.length} selected` : 'Choose apps to watch';
   const status = !state.access ? 'Set up monitoring'
     : watching ? 'Monitoring is on' : state.enabled ? 'Connecting to Android' : 'Monitoring is paused';
 
-  return (
+  if (!settings) return (
     <View className="gap-5">
       <View className="overflow-hidden rounded-[26px] bg-brand px-5 pb-5 pt-4">
         <View pointerEvents="none" className="absolute -right-14 -top-16 size-44 rounded-full border border-brand-ink/20" />
@@ -372,10 +488,23 @@ function Monitor({ state, configuring, configure, onApps, onKeywords, device }: 
           </Pressable>
         ) : null}
       </View>
+    </View>
+  );
+
+  return (
+    <View className="gap-5">
       <View>
         <SectionTitle>Monitoring</SectionTitle>
+        <Text accessibilityLabel="Backend status" className="mb-3 text-sm text-muted">{backend}</Text>
         <Card>
           <SettingRow icon="layers" title="Watched apps" detail={selection} onPress={onApps} />
+          <View className="ml-14 h-px bg-outline" />
+          <SettingRow
+            icon="message-circle"
+            title="Watched specific chat"
+            detail={chatStatus || 'Add an exact app conversation'}
+            onPress={() => setChatSheet(true)}
+          />
           <View className="ml-14 h-px bg-outline" />
           <SettingRow
             icon="hash"
@@ -385,6 +514,28 @@ function Monitor({ state, configuring, configure, onApps, onKeywords, device }: 
           />
         </Card>
       </View>
+      {chatSheet ? (
+        <Sheet title="Watched specific chat" close={() => setChatSheet(false)}>
+          <View className="gap-3">
+            <Text className="text-sm leading-5 text-muted">Rust matches the app package and conversation ID. Leave the ID empty to match the exact conversation name.</Text>
+            <TextInput value={chatPackage} onChangeText={setChatPackage} placeholder="App package, for example com.whatsapp" placeholderTextColor={colors.muted} className="rounded-xl border border-outline bg-white px-4 py-3 text-ink" />
+            <TextInput value={chatName} onChangeText={setChatName} placeholder="Conversation name" placeholderTextColor={colors.muted} className="rounded-xl border border-outline bg-white px-4 py-3 text-ink" />
+            <TextInput value={conversationId} onChangeText={setConversationId} placeholder="Conversation ID (optional)" placeholderTextColor={colors.muted} className="rounded-xl border border-outline bg-white px-4 py-3 text-ink" />
+            {chatStatus ? <Text accessibilityRole="alert" className="text-sm text-caution">{chatStatus}</Text> : null}
+            <Button label="Save watched chat" icon="check" onPress={async () => {
+              if (!chatPackage.trim() || !chatName.trim()) { setChatStatus('Enter an app package and conversation name'); return; }
+              try {
+                const current = await backendCommand('watch.chats.get') as { chats: Array<Record<string, unknown>> };
+                await backendCommand('watch.chats.set', { chats: [...current.chats, { id: Date.now().toString(), app_package: chatPackage.trim(), conversation_id: conversationId.trim() || null, name: chatName.trim(), enabled: true }] });
+                setChatStatus(chatName.trim() + ' watched');
+                setChatSheet(false);
+              } catch (error) {
+                setChatStatus(error instanceof Error ? error.message : 'Could not save watched chat');
+              }
+            }} />
+          </View>
+        </Sheet>
+      ) : null}
       <View>
         <SectionTitle>Alerts and reminders</SectionTitle>
         <Card>
@@ -525,7 +676,8 @@ function HistoryDetail({ entry, close, remind, openSource, deleteEntry }: {
   );
 }
 
-function Reminders({ state, entries, open }: {
+function Reminders({ state, entries, open, filter }: {
+  filter: FollowUpFilter;
   state: DeviceState;
   entries: ReminderItem[];
   open: (item: ReminderItem) => void;
@@ -534,13 +686,13 @@ function Reminders({ state, entries, open }: {
     <View className="gap-3">
       {!state.reminderPosting || !state.posting ? (
         <Text className="rounded-2xl bg-caution-soft p-4 text-sm leading-5 text-caution">
-          Check Android notifications in Monitor to make sure reminder alerts can appear.
+          Check Android notifications in Settings to make sure reminder alerts can appear.
         </Text>
       ) : null}
       {entries.length === 0 ? (
-        <Empty icon="clock" title="No reminders yet" detail="Use the plus button to schedule a reminder, or open a saved notification to follow up later." />
+        <Empty icon="clock" title={`No ${filter.toLowerCase()} reminders`} detail="Use the plus button to schedule a reminder, or open a saved notification to follow up later." />
       ) : entries.map((item) => {
-        const status = item.state === 'done' ? 'Done' : item.state === 'due' || item.due <= Date.now() ? 'Due' : 'Scheduled';
+        const status = filter;
         return (
           <Card key={item.id}>
             <Pressable accessibilityRole="button" onPress={() => open(item)} className="min-h-17 flex-row items-center gap-3 p-4 active:bg-surface">
@@ -549,7 +701,7 @@ function Reminders({ state, entries, open }: {
               </View>
               <View className="flex-1 gap-1">
                 <Text className="text-sm font-bold text-ink">{item.title}</Text>
-                <Text className={`text-xs ${status === 'Due' ? 'text-caution' : 'text-muted'}`}>{status} · {dateLabel(item.due)}</Text>
+                <Text className={`text-xs ${status === 'Overdue' ? 'text-caution' : 'text-muted'}`}>{status}{item.due ? ' - ' + dateLabel(item.due) : ''}</Text>
               </View>
               <Icon name="more-vertical" size={18} color={colors.muted} />
             </Pressable>
