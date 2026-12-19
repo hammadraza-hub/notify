@@ -14,6 +14,9 @@
   --color-muted: #526251;
   --color-surface: #f5f8f3;
   --color-outline: #dce6d9;
+  --color-dock: #e8f1e1;
+  --color-dock-track: #dce8d5;
+  --color-dock-accent: #cce2bf;
   --color-caution: #725011;
   --color-caution-soft: #fff4d8;
 }

@@ -203,7 +203,7 @@ function Dashboard() {
       </View>
 
       {!alerts.supported ? (
-        <View className="p-5">
+        <View className="flex-1 p-5">
           <Empty icon="smartphone" title="Android build required" detail="Install the Priority Alerts Android build to access notification history and reminders." />
         </View>
       ) : !state ? (
@@ -248,7 +248,7 @@ function Dashboard() {
               open={(entry) => setEditor({ kind: 'notification', entry })}
             />
           ) : (
-            <Reminders state={state} entries={reminders} open={reminderActions} onNew={() => setEditor({ kind: 'reminder' })} />
+            <Reminders state={state} entries={reminders} open={reminderActions} />
           )}
         </ScrollView>
       )}
@@ -258,25 +258,7 @@ function Dashboard() {
           <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-brand-ink">{notice}</Text>
         </View>
       ) : null}
-      <View className="flex-row gap-2 border-t border-outline bg-white px-4 pt-2" style={{ paddingBottom: Math.max(10, insets.bottom) }}>
-        {tabs.map((item) => {
-          const active = tab === item.id;
-          return (
-            <Pressable
-              key={item.id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              onPress={() => setTab(item.id)}
-              className="min-h-13 flex-1 items-center justify-center gap-1 rounded-xl"
-            >
-              <View className={`min-w-14 items-center rounded-2xl px-4 py-1.5 ${active ? 'bg-brand-soft' : ''}`}>
-                <Icon name={item.icon} size={19} color={active ? colors.brandDark : colors.muted} />
-              </View>
-              <Text className={`text-xs font-bold ${active ? 'text-brand-dark' : 'text-muted'}`}>{item.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <FloatingNavigation selected={tab} onSelect={setTab} />
 
       {editor?.kind === 'apps' && state && <AppPicker state={state} close={closeEditor} configure={configure} />}
       {editor?.kind === 'keywords' && state && <KeywordsEditor state={state} close={closeEditor} configure={configure} />}
@@ -297,6 +279,44 @@ function Dashboard() {
           }}
         />
       )}
+    </View>
+  );
+}
+
+function FloatingNavigation({ selected, onSelect }: {
+  selected: Tab;
+  onSelect: (tab: Tab) => void;
+}) {
+  const insets = useSafeAreaInsets();
+
+  return (
+    <View style={{ paddingLeft: insets.left + 16, paddingRight: insets.right + 16, paddingBottom: insets.bottom + 12 }}>
+      <View
+        className="w-full max-w-[420px] self-center rounded-[30px] border border-outline bg-dock p-2.5"
+        style={{ elevation: 5, shadowColor: colors.brandInk }}
+      >
+        <View accessibilityRole="tablist" className="flex-row gap-1 rounded-[24px] bg-dock-track p-1">
+          {tabs.map((item) => {
+            const active = selected === item.id;
+            return (
+              <Pressable
+                key={item.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => onSelect(item.id)}
+                className={`min-h-13 flex-1 items-center justify-center gap-1 rounded-[20px] px-1 py-1.5 active:opacity-75 ${active ? 'bg-dock-accent' : ''}`}
+              >
+                <View className={`size-6 items-center justify-center rounded-full ${active ? 'bg-brand' : ''}`}>
+                  <Icon name={item.icon} size={active ? 15 : 18} color={active ? colors.brandInk : colors.muted} />
+                </View>
+                <Text className={`text-center text-xs font-semibold ${active ? 'text-brand-ink' : 'text-muted'}`}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
     </View>
   );
 }
@@ -505,11 +525,10 @@ function HistoryDetail({ entry, close, remind, openSource, deleteEntry }: {
   );
 }
 
-function Reminders({ state, entries, open, onNew }: {
+function Reminders({ state, entries, open }: {
   state: DeviceState;
   entries: ReminderItem[];
   open: (item: ReminderItem) => void;
-  onNew: () => void;
 }) {
   return (
     <View className="gap-3">
@@ -519,10 +538,7 @@ function Reminders({ state, entries, open, onNew }: {
         </Text>
       ) : null}
       {entries.length === 0 ? (
-        <>
-          <Empty icon="clock" title="No reminders yet" detail="Set a reminder here or open a saved notification to follow up later." />
-          <Button label="New reminder" icon="plus" onPress={onNew} />
-        </>
+        <Empty icon="clock" title="No reminders yet" detail="Use the plus button to schedule a reminder, or open a saved notification to follow up later." />
       ) : entries.map((item) => {
         const status = item.state === 'done' ? 'Done' : item.state === 'due' || item.due <= Date.now() ? 'Due' : 'Scheduled';
         return (
