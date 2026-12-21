@@ -33,25 +33,30 @@ class CaptureService : NotificationListenerService() {
             notification.category == Notification.CATEGORY_TRANSPORT) return null
 
         val extras = notification.extras
-        val message = if (extras.containsKey(Notification.EXTRA_MESSAGES)) {
+        val messaging = if (extras.containsKey(Notification.EXTRA_MESSAGES)) {
             runCatching {
                 (Notification.Builder.recoverBuilder(applicationContext, notification).style
-                    as? Notification.MessagingStyle)?.messages?.lastOrNull()
+                    as? Notification.MessagingStyle)
             }.getOrNull()
         } else null
+        val message = messaging?.messages?.lastOrNull()
         @Suppress("DEPRECATION")
         val sender = if (Build.VERSION.SDK_INT >= 28) message?.senderPerson?.name else message?.sender
         val title = (sender ?: extras.getCharSequence(Notification.EXTRA_TITLE)).clean(250)
         val body = (message?.text ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)).clean(4000)
         if (title.isEmpty() && body.isEmpty()) return null
+        val conversationId = notification.shortcutId?.trim()?.takeIf { it.isNotEmpty() }
+        val conversationName = (messaging?.conversationTitle
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE)).clean(250).takeIf { it.isNotEmpty() }
         return Incoming(sbn.packageName, sbn.key, title, body, sbn.postTime,
-            message?.timestamp?.takeIf { it > 0 })
+            message?.timestamp?.takeIf { it > 0 }, conversationId, conversationName)
     }
 
     private fun capture(context: Context, entry: Incoming) {
         val preferences = Preferences(context)
         if (!preferences.watches(entry.source)) return
+        if (!RustBackend.acceptsChat(context, entry)) return
         val app = appLabel(context, entry.source)
         val match = matchingKeyword(entry.title + "\n" + entry.body, preferences.keywords)
         val hash = MessageDigest.getInstance("SHA-256").digest(

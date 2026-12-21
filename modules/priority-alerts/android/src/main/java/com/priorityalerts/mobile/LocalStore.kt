@@ -65,6 +65,8 @@ internal data class Incoming(
     val body: String,
     val postedAt: Long,
     val messageTimestamp: Long?,
+    val conversationId: String?,
+    val conversationName: String?,
 )
 
 internal data class Reminder(
@@ -176,15 +178,31 @@ internal class LocalStore private constructor(context: Context) :
     }
 
     fun addReminder(title: String, source: String?, due: Long, loud: Boolean): Reminder {
+        val state = if (due == 0L) "pending" else "scheduled"
         val id = writableDatabase.insertOrThrow("reminders", null, ContentValues().apply {
             put("title", title)
             put("source", source)
             put("due", due)
             put("loud", if (loud) 1 else 0)
-            put("state", "scheduled")
+            put("state", state)
             put("revision", 1L)
         })
-        return Reminder(id, title, source, due, loud, "scheduled", 1)
+        return Reminder(id, title, source, due, loud, state, 1)
+    }
+
+    fun updateReminder(id: Long, title: String, source: String?, due: Long, loud: Boolean): Reminder? {
+        val previous = reminder(id) ?: return null
+        val revision = previous.revision + 1
+        val state = if (due == 0L) "pending" else "scheduled"
+        val changed = writableDatabase.update("reminders", ContentValues().apply {
+            put("title", title)
+            put("source", source)
+            put("due", due)
+            put("loud", if (loud) 1 else 0)
+            put("state", state)
+            put("revision", revision)
+        }, "id = ? AND revision = ?", arrayOf(id.toString(), previous.revision.toString()))
+        return if (changed == 1) Reminder(id, title, source, due, loud, state, revision) else null
     }
 
     fun reminder(id: Long): Reminder? =

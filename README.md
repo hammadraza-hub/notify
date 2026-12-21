@@ -34,9 +34,16 @@ NativeWind 5 is pinned to `5.0.0-rc.0` with its matching `react-native-css` rele
 
 Choose **Exact reminders** if precise delivery matters. Full-screen alerts depend on Android permissions and phone settings. The app can only inspect text Android provides in each notification.
 
+## Release diagnostics
+
+**Settings → Backend diagnostics** shows Rust request and error counts, match/rejection counts, record counts, permission status, and the slowest command since the app process started. It reports an error code only; notification text and chat names are not included. Counts reset when the process restarts.
+
+Run `cargo test --manifest-path backend/Cargo.toml` for backend failure and state checks. Run `cargo run --manifest-path backend/Cargo.toml --release --example measure_dispatch` for a synthetic Rust-core matching baseline. That benchmark excludes Android notification delivery and JNI overhead. Verify the built APK on a real device before distribution.
+
 ## Implementation
 
 - `src/` contains the React Native screens, forms, and typed native bridge. The theme tokens live in `global.css`.
-- `modules/priority-alerts/` contains the local Expo module and Kotlin engine for notification access, alarms, SQLite history, and reminders.
+- `modules/priority-alerts/` contains the local Expo module and Kotlin engine for notification access, alarms, SQLite history, and reminders. `backend/` contains the Rust watch matching and Follow Up state engine, packaged into Android through JNI.
+- SQLite remains the durable source for Follow Up records and Android alarm IDs. The Android bridge reconciles those records into Rust using namespaced IDs when reminders load or change, and after alarm delivery or recovery. This preserves existing reminders and keeps History and watch rules separate.
 - Package ID `com.priorityalerts.mobile`, notification listener name, and database are carried over from the Flutter preview. Android updates require the same signing key. Locally, the build uses `android/.local-debug.keystore` when that preview key is available. Keep it private.
 - History and reminders stay on the device. The release manifest excludes internet access and Android backups.

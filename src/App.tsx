@@ -21,10 +21,22 @@ import { Button, Card, Empty, Icon, SectionTitle, Sheet, colors, dateLabel, type
 type Tab = 'home' | 'history' | 'settings' | 'followUp';
 const filters = ['Pending', 'Scheduled', 'Overdue', 'Done'] as const;
 type FollowUpFilter = typeof filters[number];
+type BackendDiagnostics = {
+  requests_total: number;
+  errors_total: number;
+  max_request_us: number;
+  last_error_code: string | null;
+  watched_apps: number;
+  watched_chats: number;
+  followups: number;
+  matches: number;
+  app_rejections: number;
+  chat_rejections: number;
+};
 
 function statusOf(item: ReminderItem, now: number): FollowUpFilter {
-  if (item.state === 'done') return 'Done';
-  if (item.state === 'pending' || !item.due) return 'Pending';
+  if (item.status === 'done' || item.state === 'done') return 'Done';
+  if (item.status === 'pending' || item.state === 'pending' || !item.due) return 'Pending';
   return item.state === 'due' || item.due <= now ? 'Overdue' : 'Scheduled';
 }
 
@@ -32,7 +44,7 @@ type Editor =
   | { kind: 'apps' }
   | { kind: 'keywords' }
   | { kind: 'notification'; entry: HistoryEntry }
-  | { kind: 'reminder'; entry?: HistoryEntry };
+  | { kind: 'reminder'; entry?: HistoryEntry; item?: ReminderItem };
 
 const tabs: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
@@ -70,6 +82,7 @@ function Dashboard() {
   }, [tab]);
 
   const [followUpSheet, setFollowUpSheet] = useState<'menu' | 'rules' | null>(null);
+  const [actionReminder, setActionReminder] = useState<ReminderItem | null>(null);
   const [clearing, setClearing] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('');
@@ -217,22 +230,19 @@ function Dashboard() {
     ]);
   }
 
+  function confirmDeleteReminder(item: ReminderItem) {
+    Alert.alert('Delete reminder?', item.title, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void action(() => alerts.deleteReminder(item.id), 'Reminder deleted.') },
+    ]);
+  }
+
   function reminderActions(item: ReminderItem) {
-    const remove = () => {
-      Alert.alert('Delete reminder?', item.title, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => void action(() => alerts.deleteReminder(item.id), 'Reminder deleted.') },
-      ]);
-    };
     if (item.state === 'done') {
-      remove();
+      confirmDeleteReminder(item);
       return;
     }
-    Alert.alert(item.title, item.due ? dateLabel(item.due) : 'No scheduled time', [
-      { text: 'Remind in 5 min', onPress: () => void action(() => alerts.snooze(item.id), 'Reminder rescheduled.') },
-      { text: 'Mark done', onPress: () => void action(() => alerts.complete(item.id), 'Reminder marked done.') },
-      { text: 'Delete', style: 'destructive', onPress: remove },
-    ], { cancelable: true });
+    setActionReminder(item);
   }
 
   function closeEditor() { setEditor(null); }
@@ -356,12 +366,38 @@ function Dashboard() {
           )}
         </Sheet>
       ) : null}
+      {actionReminder ? (
+        <Sheet title={actionReminder.title} close={() => setActionReminder(null)}>
+          <View className="gap-3">
+            <Button label="Edit" icon="edit-2" onPress={() => {
+              const item = actionReminder;
+              setActionReminder(null);
+              setEditor({ kind: 'reminder', item });
+            }} />
+            <Button label="Remind in 5 min" icon="clock" variant="quiet" onPress={() => {
+              const id = actionReminder.id;
+              setActionReminder(null);
+              void action(() => alerts.snooze(id), 'Reminder rescheduled.');
+            }} />
+            <Button label="Mark done" icon="check" variant="quiet" onPress={() => {
+              const id = actionReminder.id;
+              setActionReminder(null);
+              void action(() => alerts.complete(id), 'Reminder marked done.');
+            }} />
+            <Button label="Delete" icon="trash-2" variant="danger" onPress={() => {
+              const item = actionReminder;
+              setActionReminder(null);
+              confirmDeleteReminder(item);
+            }} />
+          </View>
+        </Sheet>
+      ) : null}
       <FloatingNavigation selected={tab} onSelect={setTab} />
 
       {editor?.kind === 'apps' && state && <AppPicker state={state} close={closeEditor} configure={configure} />}
       {editor?.kind === 'keywords' && state && <KeywordsEditor state={state} close={closeEditor} configure={configure} />}
       {editor?.kind === 'reminder' && state && (
-        <ReminderEditor state={state} entry={editor.entry} close={closeEditor} schedule={async (draft: ReminderDraft) => {
+        <ReminderEditor state={state} entry={editor.entry} item={editor.item} close={closeEditor} schedule={async (draft: ReminderDraft) => {
           const saved = await action(() => alerts.schedule(draft), draft.due ? 'Reminder scheduled.' : 'Saved to Pending.');
           if (saved) setSelectedFilter(draft.due ? 'Scheduled' : 'Pending');
           return saved;
@@ -438,6 +474,7 @@ function Monitor({ settings, state, configuring, configure, onApps, onKeywords, 
   const [chatPackage, setChatPackage] = useState('');
   const [conversationId, setConversationId] = useState('');
   const [chatStatus, setChatStatus] = useState('');
+  const [diagnostics, setDiagnostics] = useState<BackendDiagnostics | { error: string } | null>(null);
   useEffect(() => {
     backendCommand('watch.chats.get').then((data) => {
       const chats = (data as { chats?: Array<{ name: string }> }).chats ?? [];
@@ -570,6 +607,41 @@ function Monitor({ settings, state, configuring, configure, onApps, onKeywords, 
           />
         </Card>
       </View>
+      <View>
+        <SectionTitle>Diagnostics</SectionTitle>
+        <Card>
+          <SettingRow icon="activity" title="Backend diagnostics" detail="Anonymous counts since app start" onPress={() => {
+            void backendCommand('backend.diagnostics')
+              .then(data => setDiagnostics(data as BackendDiagnostics))
+              .catch(error => setDiagnostics({ error: error instanceof Error ? error.message : 'Diagnostics unavailable.' }));
+          }} />
+        </Card>
+      </View>
+      {diagnostics ? (
+        <Sheet title="Backend diagnostics" close={() => setDiagnostics(null)}>
+          {'error' in diagnostics ? (
+            <Text accessibilityRole="alert" className="text-sm text-caution">{diagnostics.error}</Text>
+          ) : (
+            <View className="gap-2">
+              <Text className="text-sm text-muted">Counts reset when the app process restarts. Notification text and chat names are not included.</Text>
+              <Text className="text-base text-ink">Requests: {diagnostics.requests_total}</Text>
+              <Text className="text-base text-ink">Errors: {diagnostics.errors_total}</Text>
+              <Text className="text-base text-ink">Slowest request: {diagnostics.max_request_us} microseconds</Text>
+              <Text className="text-base text-ink">Last error code: {diagnostics.last_error_code ?? 'None'}</Text>
+              <Text className="text-base text-ink">Watched apps: {diagnostics.watched_apps}</Text>
+              <Text className="text-base text-ink">Watched chats: {diagnostics.watched_chats}</Text>
+              <Text className="text-base text-ink">Follow Ups: {diagnostics.followups}</Text>
+              <Text className="text-base text-ink">Matched notifications: {diagnostics.matches}</Text>
+              <Text className="text-base text-ink">App rejections: {diagnostics.app_rejections}</Text>
+              <Text className="text-base text-ink">Chat rejections: {diagnostics.chat_rejections}</Text>
+              <Text className="text-base text-ink">Listener: {state.connected ? 'Connected' : 'Disconnected'}</Text>
+              <Text className="text-base text-ink">Notification access: {state.access ? 'Allowed' : 'Missing'}</Text>
+              <Text className="text-base text-ink">Reminder notifications: {state.reminderPosting ? 'Allowed' : 'Blocked'}</Text>
+              <Text className="text-base text-ink">Exact reminders: {state.exact ? 'Allowed' : 'Unavailable'}</Text>
+            </View>
+          )}
+        </Sheet>
+      ) : null}
       <Button label="Test alarm sound" icon="volume-2" variant="quiet" onPress={() => void device('testAlarm')} />
     </View>
   );

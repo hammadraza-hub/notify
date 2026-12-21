@@ -16,6 +16,7 @@ android/.local-debug.keystore
 .env
 .env.*
 node_modules/
+backend/target/
 .expo/
 dist/
 android/app/.kotlin/

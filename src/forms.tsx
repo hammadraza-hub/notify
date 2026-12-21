@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Switch, Text, TextInput, View } from 'react-native';
 
-import { alerts, type DeviceState, type HistoryEntry, type MonitorOptions, type ReminderDraft, type WatchedApp } from './native';
+import { alerts, type DeviceState, type HistoryEntry, type MonitorOptions, type ReminderDraft, type ReminderItem, type WatchedApp } from './native';
 import { Button, Card, Icon, Sheet, colors, dateLabel } from './ui';
 
 const inputClass = 'min-h-12 rounded-2xl border border-outline bg-white px-4 py-3 text-base text-ink';
@@ -149,16 +149,17 @@ export function KeywordsEditor({ state, close, configure }: {
   );
 }
 
-export function ReminderEditor({ state, entry, close, schedule }: {
+export function ReminderEditor({ state, entry, item, close, schedule }: {
   state: DeviceState;
   entry?: HistoryEntry;
+  item?: ReminderItem;
   close: () => void;
   schedule: (draft: ReminderDraft) => Promise<boolean>;
 }) {
-  const [title, setTitle] = useState(entry ? `Reply in ${entry.app}` : '');
+  const [title, setTitle] = useState(item?.title ?? (entry ? `Reply in ${entry.app}` : ''));
   const [minutes, setMinutes] = useState(15);
-  const [custom, setCustom] = useState<Date | null>(null);
-  const [loud, setLoud] = useState(false);
+  const [custom, setCustom] = useState<Date | null>(item?.due ? new Date(item.due) : null);
+  const [loud, setLoud] = useState(item?.loud ?? false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -180,13 +181,21 @@ export function ReminderEditor({ state, entry, close, schedule }: {
       return;
     }
     setSaving(true);
-    const saved = await schedule({ title: title.trim(), due, loud, source: entry?.source });
+    const saved = await schedule({ id: item?.id, title: title.trim(), due, loud, source: entry?.source ?? item?.source ?? undefined });
+    setSaving(false);
+    if (saved) close();
+  }
+
+  async function savePending() {
+    if (!title.trim()) { setError('Enter a reminder name.'); return; }
+    setSaving(true);
+    const saved = await schedule({ id: item?.id, title: title.trim(), due: 0, loud, source: entry?.source ?? item?.source ?? undefined });
     setSaving(false);
     if (saved) close();
   }
 
   return (
-    <Sheet title="New reminder" close={close}>
+    <Sheet title={item ? 'Edit reminder' : 'New reminder'} close={close}>
       <View className="gap-4">
         <TextInput
           value={title}
@@ -233,7 +242,8 @@ export function ReminderEditor({ state, entry, close, schedule }: {
         {!state.exact && <Text className="text-sm leading-5 text-caution">Android may deliver this reminder late. You can enable exact reminders in Monitor.</Text>}
         {!(loud ? state.posting : state.reminderPosting) && <Text className="text-sm leading-5 text-caution">Enable Android notifications to receive this alert.</Text>}
         {error !== '' && <Text accessibilityRole="alert" className="text-sm text-caution">{error}</Text>}
-        <Button label="Schedule reminder" icon="clock" onPress={save} disabled={saving} />
+        <Button label={item ? 'Save schedule' : 'Schedule reminder'} icon="clock" onPress={save} disabled={saving} />
+        <Button label="Save to Pending" icon="inbox" variant="quiet" onPress={savePending} disabled={saving} />
       </View>
     </Sheet>
   );

@@ -66,6 +66,25 @@ class PriorityAlertsModule : Module() {
                 }
             }
         }
+
+        AsyncFunction("backendCommand") { request: String, promise: Promise ->
+            val context = requireContext().applicationContext
+            Runtime.worker.execute {
+                try {
+                    when (runCatching { JSONObject(request).optString("command") }.getOrNull()) {
+                        "watch.apps.get" -> RustBackend.syncWatchedApps(context)
+                        "followups.get" -> RustBackend.syncFollowUps(context, LocalStore.get(context).reminders())
+                        "backend.diagnostics" -> {
+                            RustBackend.syncWatchedApps(context)
+                            RustBackend.syncFollowUps(context, LocalStore.get(context).reminders())
+                        }
+                    }
+                    promise.resolve(RustBackend.dispatch(context, request))
+                } catch (error: Exception) {
+                    promise.reject("backend", "Could not complete the Rust command.", error)
+                }
+            }
+        }
     }
 
     private fun requireContext() =
@@ -179,7 +198,14 @@ class PriorityAlertsModule : Module() {
             "apps" -> listApps(context)
             "history" -> store.history(args.optString("query"), args.optInt("limit", 50).coerceIn(1, 100),
                 args.optInt("offset").coerceIn(0, 2000))
-            "reminders" -> store.reminders().map(Reminder::asMap)
+            "reminders" -> {
+                val items = store.reminders()
+                val statuses = runCatching { RustBackend.syncFollowUps(context, items) }.getOrElse {
+                    Log.w("PriorityAlerts", "Could not classify follow-ups with Rust", it)
+                    emptyMap()
+                }
+                items.map { it.asMap() + ("status" to statuses[it.id]) }
+            }
             "configure" -> {
                 val preferences = Preferences(context)
                 val selected = args.optJSONArray("selected")?.let { list ->
@@ -191,28 +217,39 @@ class PriorityAlertsModule : Module() {
                 preferences.save(enabled, all, selected,
                     args.optString("keywords", preferences.keywords.joinToString(", ")),
                     args.optBoolean("fullScreen", preferences.fullScreen))
+                RustBackend.invalidateWatchedApps()
                 Runtime.changed()
                 true
             }
             "deleteHistory" -> { store.deleteHistory(id(args)); Runtime.changed(); true }
             "clearHistory" -> { store.clearHistory(); Runtime.changed(); true }
-            "newReminder" -> {
+            "newReminder", "saveReminder" -> {
                 val title = args.optString("title").trim().take(160)
                 val due = args.optLong("due")
                 require(title.isNotEmpty()) { "Give the reminder a name." }
-                require(due > System.currentTimeMillis()) { "Choose a time in the future." }
-                val source = args.optString("source").takeIf { !args.isNull("source") && it.isNotBlank() }
-                val item = store.addReminder(title, source, due, args.optBoolean("loud"))
-                val exact = Reminders.schedule(context, item)
+                require(due == 0L || due > System.currentTimeMillis()) { "Choose a time in the future." }
+                val existingId = if (action == "saveReminder") args.optLong("id").takeIf { it > 0 } else null
+                val existing = existingId?.let { requireNotNull(store.reminder(it)) { "This reminder no longer exists." } }
+                val source = if (args.has("source")) args.optString("source").takeIf { it.isNotBlank() }
+                    else existing?.source
+                val loud = args.optBoolean("loud", existing?.loud ?: false)
+                val item = if (existingId == null) store.addReminder(title, source, due, loud)
+                    else requireNotNull(store.updateReminder(existingId, title, source, due, loud)) {
+                        "This reminder changed. Reload and try again."
+                    }
+                if (existingId != null) Reminders.cancel(context, existingId)
+                val exact = if (due == 0L) null else Reminders.schedule(context, item)
+                RustBackend.reconcileFollowUps(context)
                 Runtime.changed()
-                mapOf("exact" to exact)
+                mapOf("exact" to exact, "pending" to (due == 0L))
             }
             "snoozeReminder" -> {
                 val item = requireNotNull(store.moveReminder(id(args), System.currentTimeMillis() + Alerts.fiveMinutes)) {
                     "This reminder no longer exists."
                 }
-                Alerts.cancel(context, "reminder:${item.id}")
+                Reminders.cancel(context, item.id)
                 val exact = Reminders.schedule(context, item)
+                RustBackend.reconcileFollowUps(context)
                 Runtime.changed()
                 mapOf("exact" to exact)
             }
@@ -220,6 +257,7 @@ class PriorityAlertsModule : Module() {
                 val reminderId = id(args)
                 if (action == "finishReminder") store.finishReminder(reminderId) else store.deleteReminder(reminderId)
                 Reminders.cancel(context, reminderId)
+                RustBackend.reconcileFollowUps(context)
                 Runtime.changed()
                 true
             }

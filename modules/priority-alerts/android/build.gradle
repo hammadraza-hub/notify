@@ -12,4 +12,47 @@ android {
     defaultConfig {
         versionName project.version.toString()
     }
+
+    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('rustJniLibs'))
+}
+
+def repositoryRoot = rootProject.projectDir.parentFile
+def rustManifest = new File(repositoryRoot, 'backend/Cargo.toml')
+def rustOutput = layout.buildDirectory.dir('rustJniLibs')
+def cargoHome = System.getenv('CARGO_HOME') ?: new File(System.getProperty('user.home'), '.cargo').path
+def cargoExecutable = new File(cargoHome, 'bin/cargo.exe')
+def sdkHome = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT') ?: new File(System.getProperty('user.home'), 'Android/Sdk').path
+def ndkBin = new File(sdkHome, 'ndk/27.1.12297006/toolchains/llvm/prebuilt/windows-x86_64/bin')
+def targets = [
+    'arm64-v8a': ['aarch64-linux-android', 'aarch64-linux-android24-clang.cmd'],
+    'x86_64': ['x86_64-linux-android', 'x86_64-linux-android24-clang.cmd'],
+    'armeabi-v7a': ['armv7-linux-androideabi', 'armv7a-linux-androideabi24-clang.cmd'],
+    'x86': ['i686-linux-android', 'i686-linux-android24-clang.cmd'],
+]
+def requestedArchitectures = (findProperty('reactNativeArchitectures') ?: 'arm64-v8a,x86_64')
+    .toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+def rustBuildTasks = requestedArchitectures.collect { abi ->
+    def targetSpec = targets[abi]
+    if (targetSpec == null) throw new GradleException("Unsupported Rust Android ABI: ${abi}")
+    def target = targetSpec[0]
+    def linker = new File(ndkBin, targetSpec[1])
+    tasks.register("buildRust_${abi.replace('-', '_')}", Exec) {
+        doFirst {
+            if (!cargoExecutable.isFile()) throw new GradleException("Cargo not found: ${cargoExecutable}")
+            if (!linker.isFile()) throw new GradleException("Android NDK linker not found: ${linker}")
+        }
+        environment "CARGO_TARGET_${target.replace('-', '_').toUpperCase()}_LINKER", linker.absolutePath
+        commandLine cargoExecutable.absolutePath, 'build', '--manifest-path', rustManifest.absolutePath,
+            '--target', target, '--release'
+        doLast {
+            copy {
+                from new File(repositoryRoot, "backend/target/${target}/release/libpriority_backend.so")
+                into new File(rustOutput.get().asFile, abi)
+            }
+        }
+    }
+}
+
+tasks.matching { it.name.matches('merge.*JniLibFolders') }.configureEach {
+    dependsOn rustBuildTasks
 }

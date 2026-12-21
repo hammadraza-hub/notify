@@ -186,6 +186,7 @@ internal object Reminders {
         val now = System.currentTimeMillis()
         LocalStore.get(context).reminders(onlyScheduled = true).filter { it.due > now }
             .forEach { schedule(context, it) }
+        RustBackend.reconcileFollowUps(context)
     }
 }
 
@@ -202,7 +203,10 @@ class ReminderReceiver : BroadcastReceiver() {
                 Reminders.schedule(context, item)
                 return@onWorker
             }
-            store.deliver(id, revision)?.let { Alerts.postReminder(context, it) }
+            store.deliver(id, revision)?.let {
+                RustBackend.reconcileFollowUps(context)
+                Alerts.postReminder(context, it)
+            }
             Runtime.changed()
         }
     }
@@ -237,6 +241,7 @@ internal fun handleAlertAction(context: Context, item: AlarmPayload, action: Str
             Reminders.cancel(context, reminderId)
         }
     }
+    RustBackend.reconcileFollowUps(context)
     Alerts.cancel(context, item.key)
     Runtime.changed()
 }
