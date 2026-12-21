@@ -47,3 +47,5 @@ Run `cargo test --manifest-path backend/Cargo.toml` for backend failure and stat
 - SQLite remains the durable source for Follow Up records and Android alarm IDs. The Android bridge reconciles those records into Rust using namespaced IDs when reminders load or change, and after alarm delivery or recovery. This preserves existing reminders and keeps History and watch rules separate.
 - Package ID `com.priorityalerts.mobile`, notification listener name, and database are carried over from the Flutter preview. Android updates require the same signing key. Locally, the build uses `android/.local-debug.keystore` when that preview key is available. Keep it private.
 - History and reminders stay on the device. The release manifest excludes internet access and Android backups.
+
+For the backend implementation status and remaining module plan, see [BACKEND_PLAN.md](BACKEND_PLAN.md).
