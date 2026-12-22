@@ -28,22 +28,33 @@ internal data class AlarmPayload(val key: String, val title: String, val source:
 }
 
 internal object Alerts {
-    const val urgent = "urgent_alerts"
+    // Android fixes a channel's default sound at creation. Reuse the original free channel.
+    fun urgent(context: Context): String = when (val tone = Premium.tone(context)) {
+        "priority_ping" -> if (Options(context).vibrate) "urgent_alerts" else "urgent_alerts_no_vibration"
+        else -> "urgent_alerts_$tone" + if (Options(context).vibrate) "" else "_no_vibration"
+    }
     const val reminders = "message_reminders"
     const val dismiss = "dismiss"
     const val snooze = "snooze"
     const val done = "done"
-    const val fiveMinutes = 5 * 60_000L
+    fun snoozeText(context:Context):String {
+        val options=Options(context)
+        return if(options.roman) "${options.snooze} min baad" else "Snooze ${options.snooze} min"
+    }
 
     fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(urgent, "Urgent alarms", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Alarms for notifications that match your keywords."
-                val tone = Uri.parse("android.resource://${context.packageName}/raw/priority_ping")
+            NotificationChannel(urgent(context), when (Premium.tone(context)) {
+                "aurora" -> "Urgent alarms · Aurora"
+                "harbor" -> "Urgent alarms · Harbor"
+                else -> "Urgent alarms"
+            }, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Message alerts and reminders with alarm sound."
+                val tone = Uri.parse("android.resource://${context.packageName}/raw/${Premium.tone(context)}")
                 setSound(tone, alarmAudio())
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 350, 180, 350)
+                if (Options(context).vibrate) vibrationPattern = longArrayOf(0, 350, 180, 350)
+                enableVibration(Options(context).vibrate)
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
         )
@@ -66,20 +77,29 @@ internal object Alerts {
             manager.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
+    fun soundConfigured(context: Context): Boolean {
+        val channel = context.getSystemService(NotificationManager::class.java)
+            .getNotificationChannel(urgent(context)) ?: return false
+        return channel.importance >= NotificationManager.IMPORTANCE_DEFAULT && channel.sound != null
+    }
+
     fun canFullScreen(context: Context): Boolean =
         Build.VERSION.SDK_INT < 34 ||
             context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
     fun postAlarm(context: Context, payload: AlarmPayload): Boolean {
         channels(context)
+        val urgent = urgent(context)
         if (!canPost(context, urgent)) return false
         val screen = RingingActivity.intent(context, payload)
         val open = PendingIntent.getActivity(context, 0, screen, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val dismissIntent = action(context, payload, dismiss)
+        val options=Options(context)
         val builder = Notification.Builder(context, urgent)
-            .setSmallIcon(R.drawable.ic_status)
-            .setContentTitle(payload.title.ifBlank { "Urgent alert" })
-            .setContentText("Tap to open the alarm")
+            .setSmallIcon(if(payload.key.startsWith("reminder:")) icon(options) else R.drawable.ic_status)
+            .setColor(colour(options))
+            .setContentTitle(if(options.lock) "Priority Alerts" else payload.title.ifBlank { "Urgent alert" })
+            .setContentText(if(options.roman) "Alarm kholne ke liye tap karein" else "Tap to open the alarm")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotification(context, urgent, "Priority alert"))
@@ -89,7 +109,7 @@ internal object Alerts {
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, "Dismiss", dismissIntent).build())
         if (payload.key != "test") {
-            builder.addAction(Notification.Action.Builder(null, "Snooze 5 min", action(context, payload, snooze)).build())
+            builder.addAction(Notification.Action.Builder(null, snoozeText(context), action(context, payload, snooze)).build())
         }
         if (payload.key != "test" && Preferences(context).fullScreen && canFullScreen(context)) {
             builder.setFullScreenIntent(open, true)
@@ -97,7 +117,20 @@ internal object Alerts {
         return notify(context, payload.key, builder.build())
     }
 
+    private fun icon(options:Options)=when(options.data.optString("icon")) {
+        "Star" -> android.R.drawable.btn_star_big_on
+        "Clock" -> android.R.drawable.ic_lock_idle_alarm
+        else -> R.drawable.ic_status
+    }
+    private fun colour(options:Options)=when(options.data.optString("colour")) {
+        "Blue" -> 0xff0095fd.toInt()
+        "Orange" -> 0xfffe8504.toInt()
+        "Purple" -> 0xff7351ba.toInt()
+        else -> 0
+    }
+
     fun postReminder(context: Context, item: Reminder) {
+        val options=Options(context)
         val payload = AlarmPayload("reminder:${item.id}", item.title, item.source)
         if (item.loud) {
             postAlarm(context, payload)
@@ -111,16 +144,16 @@ internal object Alerts {
             PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val notification = Notification.Builder(context, reminders)
-            .setSmallIcon(R.drawable.ic_status)
-            .setContentTitle(item.title)
-            .setContentText("Your reminder is due")
+            .setSmallIcon(icon(options)).setColor(colour(options))
+            .setContentTitle(if(options.lock) "Priority Alerts" else item.title)
+            .setContentText(if(options.roman) "Reminder ka waqt aa gaya hai" else "Your reminder is due")
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotification(context, reminders, "Reminder due"))
             .setContentIntent(open)
             .setAutoCancel(true)
             .addAction(Notification.Action.Builder(null, "Done", action(context, payload, done)).build())
-            .addAction(Notification.Action.Builder(null, "Snooze 5 min", action(context, payload, snooze)).build())
+            .addAction(Notification.Action.Builder(null, snoozeText(context), action(context, payload, snooze)).build())
             .build()
         notify(context, payload.key, notification)
     }
@@ -231,7 +264,7 @@ internal fun handleAlertAction(context: Context, item: AlarmPayload, action: Str
     val store = LocalStore.get(context)
     when (action) {
         Alerts.snooze -> {
-            val due = System.currentTimeMillis() + Alerts.fiveMinutes
+            val due = System.currentTimeMillis() + Options(context).snooze * 60_000L
             val scheduled = if (reminderId == null) store.addReminder(item.title, item.source, due, true)
                 else store.reminder(reminderId)?.takeIf { it.state == "due" }?.let { store.moveReminder(it.id, due) }
             if (scheduled != null) Reminders.schedule(context, scheduled)

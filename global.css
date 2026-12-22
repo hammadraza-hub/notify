@@ -6,17 +6,34 @@
 @source "./src";
 
 @theme {
-  --color-brand: #14a800;
-  --color-brand-dark: #0d7100;
-  --color-brand-soft: #e8f6e3;
-  --color-brand-ink: #092804;
-  --color-ink: #172217;
-  --color-muted: #526251;
-  --color-surface: #f5f8f3;
-  --color-outline: #dce6d9;
-  --color-dock: #e8f1e1;
-  --color-dock-track: #dce8d5;
-  --color-dock-accent: #cce2bf;
-  --color-caution: #725011;
-  --color-caution-soft: #fff4d8;
+  --font-sans: 'JosefinSans_400Regular';
+  /* NativeWind resolves these as font-size multipliers. Keep them unitless. */
+  --text-xs: 0.875rem;
+  --text-xs--line-height: calc(20 / 14);
+  --text-sm: 1rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1.125rem;
+  --text-base--line-height: calc(26 / 18);
+  --text-lg: 1.3125rem;
+  --text-lg--line-height: calc(30 / 21);
+  --text-xl: 1.5rem;
+  --text-xl--line-height: calc(32 / 24);
+  --color-brand: #38B6FF;
+  --color-brand-dark: #005EA8;
+  --color-brand-soft: #E7F4FF;
+  --color-brand-ink: #041C33;
+  --color-secondary: #A8C5D3;
+  --color-secondary-soft: #EAF2F5;
+  --color-accent: #91B2C1;
+  --color-accent-soft: #E4EEF2;
+  --color-card: #FFFFFF;
+  --color-ink: #203541;
+  --color-muted: #526775;
+  --color-surface: #F5F8FC;
+  --color-outline: #D8E3EE;
+  --color-dock: #F7FBFF;
+  --color-dock-track: #EAF1F4;
+  --color-dock-accent: #DCEAF0;
+  --color-caution: #815B2E;
+  --color-caution-soft: #F5EBDD;
 }

@@ -1,23 +1,45 @@
 import Feather from '@expo/vector-icons/Feather';
+import { requireNativeView } from 'expo';
 import type { ComponentProps, ReactNode } from 'react';
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, View, type ViewProps } from 'react-native';
+import { alerts } from './native';
+import { Text } from './typography';
+import { useLabel } from './language';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export const colors = {
-  brand: '#14A800',
-  brandDark: '#0D7100',
-  brandSoft: '#E8F6E3',
-  brandInk: '#092804',
-  ink: '#172217',
-  muted: '#526251',
-  outline: '#DCE6D9',
-  surface: '#F5F8F3',
+  brand: '#38B6FF',
+  brandDark: '#005EA8',
+  brandSoft: '#E7F4FF',
+  brandInk: '#041C33',
+  secondary: '#A8C5D3',
+  accent: '#91B2C1',
+  ink: '#203541',
+  muted: '#526775',
+  outline: '#D8E3EE',
+  surface: '#F5F8FC',
 };
 
 export type IconName = ComponentProps<typeof Feather>['name'];
 
 export function Icon({ name, size = 20, color = colors.ink }: { name: IconName; size?: number; color?: string }) {
   return <Feather name={name} size={size} color={color} accessible={false} />;
+}
+
+const NativeAppIcon = alerts.supported
+  ? requireNativeView<ViewProps & { sourcePackage: string }>('PriorityAlerts')
+  : null;
+
+export function AppIcon({ source, size = 36 }: { source: string; size?: number }) {
+  if (!NativeAppIcon) return <Icon name="grid" size={size} color={colors.muted} />;
+  return (
+    <NativeAppIcon
+      sourcePackage={source}
+      style={{ width: size, height: size }}
+      accessible={false}
+      pointerEvents="none"
+    />
+  );
 }
 
 export function Button({
@@ -29,9 +51,10 @@ export function Button({
   variant?: 'primary' | 'quiet' | 'danger';
   disabled?: boolean;
 }) {
+  const localize=useLabel();
   const appearance = variant === 'primary'
     ? 'bg-brand border-brand'
-    : variant === 'danger' ? 'bg-white border-outline' : 'bg-brand-soft border-brand-soft';
+    : variant === 'danger' ? 'bg-card border-outline' : 'bg-brand-soft border-brand-soft';
   return (
     <Pressable
       accessibilityRole="button"
@@ -41,18 +64,19 @@ export function Button({
     >
       {icon && <Icon name={icon} size={17} color={variant === 'danger' ? '#a3332c' : colors.brandInk} />}
       <Text className={`text-center text-sm font-bold ${variant === 'danger' ? 'text-[#a3332c]' : 'text-brand-ink'}`}>
-        {label}
+        {localize(label)}
       </Text>
     </Pressable>
   );
 }
 
 export function Card({ children }: { children: ReactNode }) {
-  return <View className="overflow-hidden rounded-[22px] border border-outline bg-white">{children}</View>;
+  return <View className="overflow-hidden rounded-[22px] border border-outline bg-card">{children}</View>;
 }
 
 export function SectionTitle({ children }: { children: ReactNode }) {
-  return <Text accessibilityRole="header" className="mb-2.5 ml-1 text-base font-bold text-ink">{children}</Text>;
+  const localize=useLabel();
+  return <Text accessibilityRole="header" className="mb-2.5 ml-1 text-base font-bold text-ink">{typeof children==='string'?localize(children):children}</Text>;
 }
 
 export function Empty({ icon, title, detail }: { icon: IconName; title: string; detail: string }) {
@@ -87,7 +111,7 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
               onPress={close}
               accessibilityRole="button"
               accessibilityLabel="Close"
-              className="size-10 items-center justify-center rounded-full bg-white active:opacity-70"
+              className="size-10 items-center justify-center rounded-full bg-card active:opacity-70"
             >
               <Icon name="x" size={19} />
             </Pressable>

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, Switch, View } from 'react-native';
+import { Text, TextInput } from './typography';
 
 import { alerts, type DeviceState, type HistoryEntry, type MonitorOptions, type ReminderDraft, type ReminderItem, type WatchedApp } from './native';
-import { Button, Card, Icon, Sheet, colors, dateLabel } from './ui';
+import { AppIcon, Button, Card, Icon, Sheet, colors, dateLabel } from './ui';
 
-const inputClass = 'min-h-12 rounded-2xl border border-outline bg-white px-4 py-3 text-base text-ink';
+const inputClass = 'min-h-12 rounded-2xl border border-outline bg-card px-4 py-3 text-base text-ink';
 type Configure = (options: MonitorOptions) => Promise<boolean>;
 
 export function AppPicker({ state, close, configure }: {
@@ -87,12 +88,13 @@ export function AppPicker({ state, close, configure }: {
                       onPress={() => toggle(app.package)}
                       className="min-h-14 flex-row items-center gap-3 border-b border-outline px-4 py-2.5 active:bg-brand-soft"
                     >
-                      <View className={`size-6 items-center justify-center rounded-lg border ${checked ? 'border-brand bg-brand' : 'border-outline bg-white'}`}>
-                        {checked && <Icon name="check" size={15} color={colors.brandInk} />}
-                      </View>
-                      <View className="flex-1">
+                      <AppIcon source={app.package} />
+                      <View className="min-w-0 flex-1">
                         <Text className="text-sm font-bold text-ink" numberOfLines={1}>{app.name}</Text>
                         <Text className="text-xs text-muted" numberOfLines={1}>{app.package}</Text>
+                      </View>
+                      <View className={`size-6 items-center justify-center rounded-lg border ${checked ? 'border-brand bg-brand' : 'border-outline bg-card'}`}>
+                        {checked && <Icon name="check" size={15} color={colors.brandInk} />}
                       </View>
                     </Pressable>
                   );
@@ -131,7 +133,7 @@ export function KeywordsEditor({ state, close, configure }: {
   return (
     <Sheet title="Urgent keywords" close={close}>
       <View className="gap-4">
-        <Text className="text-sm leading-5 text-muted">Separate words or phrases with commas. Leave empty to save history without keyword alarms.</Text>
+        <Text className="text-sm leading-5 text-muted">These words apply in Keywords Only mode. Separate words or phrases with commas. An empty list silences keyword alerts.</Text>
         <TextInput
           value={input}
           onChangeText={(value) => { setInput(value); setError(''); }}
@@ -215,7 +217,7 @@ export function ReminderEditor({ state, entry, item, close, schedule }: {
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
                 onPress={() => { setMinutes(option); setCustom(null); setError(''); }}
-                className={`min-h-11 justify-center rounded-full border px-4 ${active ? 'border-brand bg-brand-soft' : 'border-outline bg-white'}`}
+                className={`min-h-11 justify-center rounded-full border px-4 ${active ? 'border-brand bg-brand-soft' : 'border-outline bg-card'}`}
               >
                 <Text className="text-sm font-bold text-ink">{option === 60 ? '1 hour' : `${option} min`}</Text>
               </Pressable>
@@ -224,7 +226,7 @@ export function ReminderEditor({ state, entry, item, close, schedule }: {
           <Pressable
             accessibilityRole="button"
             onPress={pickDate}
-            className={`min-h-11 flex-row items-center gap-2 rounded-full border px-4 ${custom ? 'border-brand bg-brand-soft' : 'border-outline bg-white'}`}
+            className={`min-h-11 flex-row items-center gap-2 rounded-full border px-4 ${custom ? 'border-brand bg-brand-soft' : 'border-outline bg-card'}`}
           >
             <Icon name="calendar" size={15} />
             <Text className="text-sm font-bold text-ink">{custom ? dateLabel(custom.getTime()) : 'Custom'}</Text>

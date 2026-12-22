@@ -1,6 +1,6 @@
 {
   "name": "priority-alerts",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "main": "index.js",
   "scripts": {
@@ -10,6 +10,7 @@
     "bundle:android": "expo export --platform android"
   },
   "dependencies": {
+    "@expo-google-fonts/josefin-sans": "0.4.2",
     "@expo/vector-icons": "15.0.2",
     "expo": "57.0.22",
     "expo-font": "~57.0.4",

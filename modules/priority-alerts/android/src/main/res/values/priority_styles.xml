@@ -1,6 +1,6 @@
 <resources>
     <style name="PriorityRingingTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#172217</item>
-        <item name="android:colorAccent">#14A800</item>
+        <item name="android:windowBackground">#203541</item>
+        <item name="android:colorAccent">#91B2C1</item>
     </style>
 </resources>

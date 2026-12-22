@@ -16,6 +16,13 @@ internal object Runtime {
     @Volatile var connected = false
         private set
     @Volatile var changes: (() -> Unit)? = null
+    @Volatile var lastCapture = "No watched notification processed since start"
+        private set
+
+    fun captureResult(result: String) {
+        lastCapture = result
+        changed()
+    }
 
     fun connection(active: Boolean) {
         connected = active
@@ -27,6 +34,16 @@ internal object Runtime {
     }
 }
 
+internal enum class AlertMode(val id: String) {
+    ALL("all"), KEYWORDS("keywords"), HISTORY("history");
+
+    fun shouldAlert(match: String?) = this == ALL || (this == KEYWORDS && match != null)
+
+    companion object {
+        fun parse(value: String) = requireNotNull(entries.find { it.id == value }) { "Unknown alert mode." }
+    }
+}
+
 internal class Preferences(context: Context) {
     private val data = context.getSharedPreferences("monitor", Context.MODE_PRIVATE)
     val enabled get() = data.getBoolean("enabled", false)
@@ -34,11 +51,15 @@ internal class Preferences(context: Context) {
     val selectedApps: Set<String> get() = data.getStringSet("selected", emptySet())?.toSet().orEmpty()
     val keywords: List<String> get() = splitKeywords(data.getString("keywords", "urgent, asap, emergency").orEmpty())
     val fullScreen get() = data.getBoolean("fullScreen", false)
+    // Preserve the previous explicit opt-out (an empty keyword list) on upgrade.
+    val alertMode: AlertMode get() = data.getString("alertMode", null)?.let { AlertMode.parse(it) }
+        ?: if (keywords.isEmpty()) AlertMode.HISTORY else AlertMode.ALL
 
     fun watches(packageName: String) = enabled && (allApps || packageName in selectedApps)
 
-    fun save(enabled: Boolean, allApps: Boolean, selectedApps: Set<String>, keywords: String, fullScreen: Boolean) {
+    fun save(enabled: Boolean, allApps: Boolean, selectedApps: Set<String>, keywords: String, fullScreen: Boolean, alertMode: AlertMode) {
         check(data.edit().putBoolean("enabled", enabled).putBoolean("allApps", allApps)
+            .putString("alertMode", alertMode.id)
             .putStringSet("selected", selectedApps).putString("keywords", keywords)
             .putBoolean("fullScreen", fullScreen).commit())
     }
@@ -84,22 +105,21 @@ internal data class Reminder(
     )
 }
 
-internal class LocalStore private constructor(context: Context) :
-    SQLiteOpenHelper(context, "priority_alerts.db", null, 1) {
+internal class LocalStore private constructor(private val context: Context) :
+    SQLiteOpenHelper(context, "priority_alerts.db", null, 2) {
     companion object {
         @Volatile private var instance: LocalStore? = null
         fun get(context: Context): LocalStore = instance ?: synchronized(this) {
             instance ?: LocalStore(context.applicationContext).also { instance = it }
         }
         const val duplicateWindow = 12_000L
-        private const val keepHistory = 7L * 24 * 60 * 60 * 1000
     }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE history (
             id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, app_label TEXT NOT NULL,
             title TEXT NOT NULL, body TEXT NOT NULL, received INTEGER NOT NULL,
-            matched TEXT, outcome TEXT NOT NULL
+            matched TEXT, outcome TEXT NOT NULL, flag TEXT NOT NULL DEFAULT ''
         )""")
         db.execSQL("CREATE INDEX history_received ON history (received DESC, id DESC)")
         db.execSQL("""CREATE TABLE seen (
@@ -113,7 +133,7 @@ internal class LocalStore private constructor(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("No migration from $oldVersion to $newVersion")
+        if(oldVersion<2) db.execSQL("ALTER TABLE history ADD COLUMN flag TEXT NOT NULL DEFAULT ''")
     }
 
     fun addHistory(event: Incoming, appLabel: String, fingerprint: String, matched: String?): Long? {
@@ -156,7 +176,7 @@ internal class LocalStore private constructor(context: Context) :
             " WHERE instr(lower(source || ' ' || app_label || ' ' || title || ' ' || body), ?) > 0"
         val args = if (filter.isEmpty()) emptyArray() else arrayOf(parts)
         return readableDatabase.rawQuery(
-            "SELECT * FROM history$filter ORDER BY received DESC, id DESC LIMIT $limit OFFSET $offset", args
+            "SELECT * FROM history$filter ORDER BY (flag='pinned') DESC, (flag='archived') ASC, received DESC, id DESC LIMIT $limit OFFSET $offset", args
         ).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(mapOf(
@@ -164,6 +184,7 @@ internal class LocalStore private constructor(context: Context) :
                     "app" to cursor.string("app_label"), "title" to cursor.string("title"),
                     "body" to cursor.string("body"), "received" to cursor.long("received"),
                     "matched" to cursor.string("matched"), "outcome" to cursor.string("outcome"),
+                    "flag" to cursor.string("flag"),
                 ))
             }
         }
@@ -172,9 +193,14 @@ internal class LocalStore private constructor(context: Context) :
     fun clearHistory() { writableDatabase.delete("history", null, null) }
     fun deleteHistory(id: Long) { writableDatabase.delete("history", "id = ?", arrayOf(id.toString())) }
 
+    fun bookmark(id:Long, flag:String) {
+        require(flag in listOf("pinned","archived",""))
+        writableDatabase.update("history",ContentValues().apply {put("flag",flag)},"id = ?",arrayOf(id.toString()))
+    }
     private fun pruneHistory(db: SQLiteDatabase, now: Long) {
-        db.delete("history", "received < ?", arrayOf((now - keepHistory).toString()))
-        db.execSQL("DELETE FROM history WHERE id IN (SELECT id FROM history ORDER BY received DESC, id DESC LIMIT -1 OFFSET 2000)")
+        val keepHistory=Options(context).days*86_400_000L
+        db.delete("history", "flag='' AND received < ?", arrayOf((now - keepHistory).toString()))
+        db.execSQL("DELETE FROM history WHERE id IN (SELECT id FROM history WHERE flag='' ORDER BY received DESC, id DESC LIMIT -1 OFFSET 2000)")
     }
 
     fun addReminder(title: String, source: String?, due: Long, loud: Boolean): Reminder {

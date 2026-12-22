@@ -13,6 +13,8 @@
     </queries>
 
     <application>
+        <service android:name="com.priorityalerts.mobile.ListenerCheckJob"
+            android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <activity
             android:name="com.priorityalerts.mobile.RingingActivity"
             android:exported="false"

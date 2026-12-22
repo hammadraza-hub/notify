@@ -3,6 +3,7 @@ package com.priorityalerts.mobile
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -12,7 +13,10 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
+  private var countVisit = true
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    countVisit = savedInstanceState == null && !intent.getBooleanExtra("showReminders", false)
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
     // This is required for expo-splash-screen.
@@ -27,9 +31,24 @@ class MainActivity : ReactActivity() {
   override fun getMainComponentName(): String = "main"
 
   override fun onNewIntent(intent: Intent) {
+    countVisit = intent.action == Intent.ACTION_MAIN && !intent.getBooleanExtra("showReminders", false)
     setIntent(intent)
     super.onNewIntent(intent)
     PriorityAlertsUi.changed()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val returningFromAction = intent.getBooleanExtra("skipReviewVisit", false)
+    intent.removeExtra("skipReviewVisit")
+    if (countVisit && !returningFromAction) AppReview.onOpen(this)
+    countVisit = false
+  }
+
+  override fun onStop() {
+    // A focus change or permission dialog alone is not a new visit.
+    countVisit = !isChangingConfigurations && getSystemService(PowerManager::class.java).isInteractive
+    super.onStop()
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {

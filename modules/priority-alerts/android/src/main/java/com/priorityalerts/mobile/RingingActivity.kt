@@ -18,7 +18,6 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.priorityalerts.bridge.R
 
 class RingingActivity : Activity() {
     companion object {
@@ -36,9 +35,15 @@ class RingingActivity : Activity() {
         }
     }
 
-    private val backgroundColor = Color.rgb(23, 34, 23)
-    private val brandGreen = Color.rgb(20, 168, 0)
-    private val brandInk = Color.rgb(9, 40, 4)
+    private val backgroundColor = Color.rgb(32, 53, 65)
+    private val brandBlue = Color.rgb(0, 149, 253)
+    private val brandHighlight = Color.rgb(138, 205, 255)
+    private val brandInk = Color.rgb(4, 28, 51)
+    private val accentBlue = Color.rgb(145, 178, 193)
+    private val josefinBold by lazy {
+        runCatching { Typeface.createFromAsset(assets, "fonts/josefin_sans_bold.ttf") }
+            .getOrDefault(Typeface.DEFAULT_BOLD)
+    }
     private var payload: AlarmPayload? = null
     private var player: MediaPlayer? = null
     private val timer = Handler(Looper.getMainLooper())
@@ -72,23 +77,23 @@ class RingingActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             text = "PRIORITY ALERTS"
-            textSize = 13f
+            textSize = 16f
             letterSpacing = 0.2f
             gravity = Gravity.CENTER
-            setTextColor(brandGreen)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(brandHighlight)
+            typeface = josefinBold
         })
         root.addView(TextView(this).apply {
-            text = if (locked) "Priority alert" else alert.title
-            textSize = 33f
+            text = if (locked || Options(this@RingingActivity).lock) "Priority alert" else alert.title
+            textSize = 35f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             maxLines = 4
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = josefinBold
             setPadding(0, dp(22), 0, dp(28))
         })
         root.addView(button("Dismiss", true) { close(Alerts.dismiss) })
-        if (alert.key != "test") root.addView(button("Snooze 5 minutes", false) { close(Alerts.snooze) })
+        if (alert.key != "test") root.addView(button(Alerts.snoozeText(this), false) { close(Alerts.snooze) })
         if (!locked && alert.source != null) {
             root.addView(button("Open source app", false) {
                 val launch = packageManager.getLaunchIntentForPackage(alert.source)
@@ -101,15 +106,15 @@ class RingingActivity : Activity() {
 
     private fun button(label: String, strong: Boolean, action: () -> Unit) = Button(this).apply {
         text = label
-        textSize = 17f
+        textSize = 19f
         isAllCaps = false
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(if (strong) brandInk else Color.WHITE)
+        typeface = josefinBold
+        setTextColor(brandInk)
         background = GradientDrawable().apply {
             cornerRadius = dp(16).toFloat()
-            setColor(if (strong) brandGreen else Color.rgb(47, 64, 45))
+            setColor(if (strong) brandBlue else accentBlue)
         }
-        backgroundTintList = ColorStateList.valueOf(if (strong) brandGreen else Color.rgb(47, 64, 45))
+        backgroundTintList = ColorStateList.valueOf(if (strong) brandBlue else accentBlue)
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
             topMargin = dp(12)
         }
@@ -132,8 +137,15 @@ class RingingActivity : Activity() {
         if (mode == android.app.NotificationManager.INTERRUPTION_FILTER_NONE ||
             mode == android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY) return
         runCatching {
-            player = MediaPlayer.create(this, R.raw.priority_ping, Alerts.alarmAudio(), 0)
-            player?.isLooping = true
+            player = MediaPlayer.create(this, Premium.tones.getValue(Premium.tone(this)), Alerts.alarmAudio(), 0)
+            val settings=Options(this).data
+            val level=settings.optInt("volume",100)/100f
+            player?.setVolume(level,level)
+            var left=settings.optInt("repeats",0)
+            player?.isLooping = left==0
+            if(left>0) player?.setOnCompletionListener { sound ->
+                if(--left>0 && !actionTaken && !isFinishing) sound.start() else releaseSound()
+            }
             player?.start()
         }.onFailure { releaseSound() }
     }

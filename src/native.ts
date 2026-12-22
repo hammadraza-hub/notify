@@ -1,8 +1,17 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
 export type DeviceState = {
+  appVersion: string;
+  options: string;
+  roman: boolean;
+  accent: string;
+  locked: boolean;
+  reviewPending: boolean;
+  alertMode: 'all' | 'keywords' | 'history';
+  alertSound: boolean;
   access: boolean;
   connected: boolean;
+  lastCapture: string;
   posting: boolean;
   reminderPosting: boolean;
   exact: boolean;
@@ -31,7 +40,8 @@ export type HistoryEntry = {
   body: string;
   received: number;
   matched: string | null;
-  outcome: 'saved' | 'matched' | 'alerted' | 'blocked';
+  flag: '' | 'pinned' | 'archived';
+  outcome: 'saved' | 'matched' | 'alerted' | 'blocked' | 'quiet' | 'filtered';
 };
 export type ReminderItem = {
   id: number;
@@ -43,7 +53,7 @@ export type ReminderItem = {
   status?: 'pending' | 'scheduled' | 'overdue' | 'done' | null;
 };
 export type ReminderDraft = { id?: number; title: string; due: number; loud: boolean; source?: string };
-export type MonitorOptions = Partial<Pick<DeviceState, 'enabled' | 'allApps' | 'selected' | 'fullScreen'>> & {
+export type MonitorOptions = Partial<Pick<DeviceState, 'enabled' | 'allApps' | 'selected' | 'fullScreen' | 'alertMode'>> & {
   keywords?: string;
 };
 
@@ -53,11 +63,35 @@ export type DeviceAction =
   | 'exactSettings'
   | 'fullScreenSettings'
   | 'testAlarm'
+  | 'testMessageAlert'
+  | 'alertSoundSettings'
   | 'openSource';
 
-declare class PriorityAlertsModule extends NativeModule<{ onChanged: () => void }> {
+export type UpdateAction = 'check' | 'start' | 'complete';
+export type PlayStatus = 'available' | 'ready' | 'current' | 'downloading' | 'installing'
+  | 'cancelled' | 'unlinked' | 'unsupported' | 'restricted' | 'failed';
+
+export type PremiumAction = 'sync' | 'buy' | 'restore' | 'theme' | 'tone';
+export type PremiumState = {
+  owned: boolean;
+  theme: 'sky' | 'mint' | 'lilac';
+  tone: 'priority_ping' | 'aurora' | 'harbor';
+  price: string;
+  status: 'loading' | 'available' | 'unavailable' | 'checkout' | 'pending' | 'cancelled' | 'failed'
+    | 'confirming' | 'notOwned' | 'owned' | 'restored';
+};
+
+declare class PriorityAlertsModule extends NativeModule<{
+  onPremium: (state: PremiumState) => void;
+  onChanged: () => void;
+  onPlayUpdate: (event: { status: PlayStatus }) => void;
+}> {
+  premium(action: PremiumAction, value: string): Promise<void>;
+  playUpdate(action: UpdateAction): Promise<PlayStatus>;
+  reviewShown(): void;
   backendCommand(request: string): Promise<string>;
   getState(): Promise<DeviceState>;
+  document(action:string):Promise<string>;
   storeAction(action: string, args: string): Promise<unknown>;
   deviceAction(action: DeviceAction, source: string | null): Promise<boolean>;
   pickReminderDate(initial: number): Promise<number | null>;
@@ -85,8 +119,18 @@ function sqliteReminderId(id: string): number | null {
 }
 
 export const alerts = {
+  premium: (action: PremiumAction, value: string) => requireModule().premium(action, value),
+  onPremium: (callback: (state: PremiumState) => void) => nativeModule?.addListener('onPremium', callback),
+  playUpdate: (action: UpdateAction) => requireModule().playUpdate(action),
+  onPlayUpdate: (callback: (event: { status: PlayStatus }) => void) => nativeModule?.addListener('onPlayUpdate', callback),
+  reviewShown: () => requireModule().reviewShown(),
+  readReview: () => store<{ rating: number; comment: string }>('readReview'),
+  saveReview: (rating: number, comment: string) => store<boolean>('saveReview', { rating, comment }),
   supported: Boolean(nativeModule),
   state: () => requireModule().getState(),
+  document: (task:string) => requireModule().document(task),
+  options: (changes:object) => store<boolean>('options',changes as Record<string,unknown>),
+  bookmark: (id:number,flag:string) => store<boolean>('bookmark',{id,flag}),
   subscribe: (callback: () => void) => nativeModule?.addListener('onChanged', callback),
   device: (action: DeviceAction, source: string | null = null) => requireModule().deviceAction(action, source),
   pickReminderDate: (initial: number) => requireModule().pickReminderDate(initial),

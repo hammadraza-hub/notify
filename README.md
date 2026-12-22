@@ -1,6 +1,6 @@
 # Priority Alerts
 
-Priority Alerts is an Android app for monitoring notifications, sounding alarms for urgent keywords, keeping a searchable history, and scheduling reminders. The React Native screens use NativeWind 5 and Tailwind CSS 4. The primary Upwork logo green is `#14A800`. The Android notification listener and alarms are implemented in Kotlin.
+Priority Alerts is an Android app for monitoring notifications, sounding alarms for urgent keywords, keeping a searchable history, and scheduling reminders. The React Native screens use NativeWind 5 and Tailwind CSS 4. Josefin Sans is bundled through Expo Font, with readable sizes defined in `global.css`; the native alarm screen includes its own licensed bold font asset. The theme uses primary blue `#0095FD`, soft blue `#A8C5D3`, and navy text `#203541`; edit `global.css` for the shared palette. The Android notification listener and alarms are implemented in Kotlin.
 
 ## Run locally
 
@@ -45,7 +45,7 @@ Run `cargo test --manifest-path backend/Cargo.toml` for backend failure and stat
 - `src/` contains the React Native screens, forms, and typed native bridge. The theme tokens live in `global.css`.
 - `modules/priority-alerts/` contains the local Expo module and Kotlin engine for notification access, alarms, SQLite history, and reminders. `backend/` contains the Rust watch matching and Follow Up state engine, packaged into Android through JNI.
 - SQLite remains the durable source for Follow Up records and Android alarm IDs. The Android bridge reconciles those records into Rust using namespaced IDs when reminders load or change, and after alarm delivery or recovery. This preserves existing reminders and keeps History and watch rules separate.
-- Package ID `com.priorityalerts.mobile`, notification listener name, and database are carried over from the Flutter preview. Android updates require the same signing key. Locally, the build uses `android/.local-debug.keystore` when that preview key is available. Keep it private.
+- The Android application ID is `notify.notificationassist.alertapp`. Android installs this separately from the previous `com.priorityalerts.mobile` app, with separate data and permissions. The Kotlin namespace stays `com.priorityalerts.mobile` for the existing Expo module, notification listener and Rust JNI entry point. Future updates require the same application ID and signing key. Local builds use a debug signing configuration. Keep signing keys private.
 - History and reminders stay on the device. The release manifest excludes internet access and Android backups.
 
 For the backend implementation status and remaining module plan, see [BACKEND_PLAN.md](BACKEND_PLAN.md).

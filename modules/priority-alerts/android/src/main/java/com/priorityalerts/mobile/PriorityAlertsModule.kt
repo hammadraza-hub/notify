@@ -3,10 +3,8 @@ package com.priorityalerts.mobile
 import android.Manifest
 import android.app.Activity
 import android.app.DatePickerDialog
-import android.app.NotificationManager
 import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,17 +22,56 @@ import org.json.JSONObject
 import java.util.Calendar
 
 class PriorityAlertsModule : Module() {
+    private val files = SettingsFiles()
     private var lastExactPermission: Boolean? = null
     private val notifyChanged: () -> Unit = { sendEvent("onChanged", Bundle.EMPTY) }
+    private val billing = lazy {
+        PremiumBilling(requireContext().applicationContext) { state -> sendEvent("onPremium", state) }
+    }
+    private val updates = lazy {
+        PlayUpdates(requireContext()) { status ->
+            sendEvent("onPlayUpdate", Bundle().apply { putString("status", status) })
+        }
+    }
 
     override fun definition() = ModuleDefinition {
         Name("PriorityAlerts")
-        Events("onChanged")
+        Events("onChanged", "onPlayUpdate", "onPremium")
+
+        View(AppIconView::class) {
+            Prop("sourcePackage") { view: AppIconView, source: String ->
+                view.setSource(source)
+            }
+        }
 
         OnStartObserving("onChanged") { Runtime.changes = notifyChanged }
         OnStopObserving("onChanged") { clearObserver() }
-        OnDestroy { clearObserver() }
+        OnStartObserving("onPlayUpdate") { updates.value.observe() }
+        OnStopObserving("onPlayUpdate") { if (updates.isInitialized()) updates.value.stop() }
+        OnDestroy {
+            if (billing.isInitialized()) billing.value.close()
+            clearObserver()
+            if (updates.isInitialized()) updates.value.stop()
+        }
 
+        AsyncFunction("premium") { action: String, value: String ->
+            billing.value.action(action, value, appContext.currentActivity)
+        }.runOnQueue(Queues.MAIN)
+
+        AsyncFunction("playUpdate") { action: String, promise: Promise ->
+            updates.value.request(action, appContext.currentActivity, promise)
+        }.runOnQueue(Queues.MAIN)
+
+        OnActivityEntersBackground {
+            files.unlocked=false
+            Runtime.changed()
+        }
+        OnActivityResult { activity, result ->
+            files.result(activity,result.requestCode,result.resultCode,result.data)
+        }
+        AsyncFunction("document") { action:String, promise:Promise ->
+            files.start(checkNotNull(appContext.currentActivity),action,promise)
+        }.runOnQueue(Queues.MAIN)
         OnActivityEntersForeground {
             appContext.reactContext?.let(::reconcileSchedules)
             Runtime.changed()
@@ -43,6 +80,8 @@ class PriorityAlertsModule : Module() {
         AsyncFunction("getState") {
             deviceState(requireContext())
         }.runOnQueue(Queues.MAIN)
+
+        Function("reviewShown") { AppReview.shown() }
 
         AsyncFunction("deviceAction") { action: String, source: String? ->
             val activity = checkNotNull(appContext.currentActivity) { "Priority Alerts is not visible." }
@@ -71,7 +110,10 @@ class PriorityAlertsModule : Module() {
             val context = requireContext().applicationContext
             Runtime.worker.execute {
                 try {
-                    when (runCatching { JSONObject(request).optString("command") }.getOrNull()) {
+                    val command=runCatching { JSONObject(request).optString("command") }.getOrNull()
+                    if(Options(context).lock && !files.unlocked && command?.startsWith("followups.")==true)
+                        throw IllegalArgumentException("Unlock saved messages first.")
+                    when (command) {
                         "watch.apps.get" -> RustBackend.syncWatchedApps(context)
                         "followups.get" -> RustBackend.syncFollowUps(context, LocalStore.get(context).reminders())
                         "backend.diagnostics" -> {
@@ -110,19 +152,26 @@ class PriorityAlertsModule : Module() {
         Alerts.channels(context)
         reconcileSchedules(context)
         val preferences = Preferences(context)
-        val listener = ComponentName(context, CaptureService::class.java)
-        val access = if (Build.VERSION.SDK_INT >= 27) {
-            context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener)
-        } else {
-            Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-                .orEmpty().split(':').mapNotNull(ComponentName::unflattenFromString).contains(listener)
-        }
+        val access = CaptureService.hasAccess(context)
+        CaptureService.reconnectIfNeeded(context, access)
         val intent = appContext.currentActivity?.intent
         val showReminders = intent?.getBooleanExtra("showReminders", false) == true
         if (showReminders) intent?.removeExtra("showReminders")
+        val options=Options(context)
+        val window=appContext.currentActivity?.window
+        if(options.lock) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         return mapOf(
+            "options" to options.data.toString(), "locked" to (options.lock && !files.unlocked),
+            "roman" to options.roman,
+            "accent" to if(Build.VERSION.SDK_INT>=31) String.format("#%06X",context.getColor(android.R.color.system_accent1_500) and 0xffffff) else "",
             "access" to access, "connected" to Runtime.connected,
-            "posting" to Alerts.canPost(context, Alerts.urgent),
+            "lastCapture" to Runtime.lastCapture,
+            "reviewPending" to AppReview.pending,
+            "appVersion" to context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
+            "posting" to Alerts.canPost(context, Alerts.urgent(context)),
+            "alertMode" to preferences.alertMode.id,
+            "alertSound" to Alerts.soundConfigured(context),
             "reminderPosting" to Alerts.canPost(context, Alerts.reminders),
             "exact" to Reminders.exactAllowed(context),
             "fullScreenAllowed" to Alerts.canFullScreen(context),
@@ -154,6 +203,15 @@ class PriorityAlertsModule : Module() {
             "fullScreenSettings" -> if (Build.VERSION.SDK_INT >= 34) {
                 openSettings(activity, Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, ownUri))
             }
+            "alertSoundSettings" -> openSettings(activity, Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, Alerts.urgent(activity)))
+            "testMessageAlert" -> {
+                Alerts.cancel(activity, "test")
+                check(Alerts.postAlarm(activity, AlarmPayload("test", "Test message alert", null))) {
+                    "Allow Android notifications and enable Urgent alarms to test message alerts."
+                }
+            }
             "testAlarm" -> activity.startActivity(
                 RingingActivity.intent(activity, AlarmPayload("test", "Test alarm", null)),
             )
@@ -163,6 +221,8 @@ class PriorityAlertsModule : Module() {
             }
             else -> error("Unsupported device action")
         }
+        // Returning from a settings screen or a test alarm is still the same visit.
+        if (action != "testMessageAlert") activity.intent.putExtra("skipReviewVisit", true)
         return true
     }
 
@@ -194,10 +254,25 @@ class PriorityAlertsModule : Module() {
 
     private fun handleStoreAction(context: Context, action: String, args: JSONObject): Any {
         val store = LocalStore.get(context)
+        val options=Options(context)
+        if(options.lock && !files.unlocked && action in setOf("history","reminders","clearHistory","bookmark","deleteHistory","deleteReminder","finishReminder","snoozeReminder","saveReminder"))
+            throw IllegalArgumentException("Unlock saved messages first.")
         return when (action) {
+            "bookmark" -> { store.bookmark(id(args),args.getString("flag")); Runtime.changed(); true }
+            "options" -> {
+                if(args.has("lock")) require(files.unlocked) { "Confirm your screen lock first." }
+                options.merge(args)
+                if(args.has("heartbeat")) ListenerCheckJob.update(context,options.data.getBoolean("heartbeat"))
+                options.persist()
+                if(args.optBoolean("lock")) files.unlocked=false
+                Runtime.changed()
+                true
+            }
+            "readReview" -> AppReview.read(context)
+            "saveReview" -> AppReview.save(context, args.getInt("rating"), args.optString("comment"))
             "apps" -> listApps(context)
             "history" -> store.history(args.optString("query"), args.optInt("limit", 50).coerceIn(1, 100),
-                args.optInt("offset").coerceIn(0, 2000))
+                args.optInt("offset").coerceAtLeast(0))
             "reminders" -> {
                 val items = store.reminders()
                 val statuses = runCatching { RustBackend.syncFollowUps(context, items) }.getOrElse {
@@ -216,7 +291,8 @@ class PriorityAlertsModule : Module() {
                 require(!enabled || all || selected.isNotEmpty()) { "Choose at least one app first." }
                 preferences.save(enabled, all, selected,
                     args.optString("keywords", preferences.keywords.joinToString(", ")),
-                    args.optBoolean("fullScreen", preferences.fullScreen))
+                    args.optBoolean("fullScreen", preferences.fullScreen),
+                    AlertMode.parse(args.optString("alertMode", preferences.alertMode.id)))
                 RustBackend.invalidateWatchedApps()
                 Runtime.changed()
                 true
@@ -244,7 +320,7 @@ class PriorityAlertsModule : Module() {
                 mapOf("exact" to exact, "pending" to (due == 0L))
             }
             "snoozeReminder" -> {
-                val item = requireNotNull(store.moveReminder(id(args), System.currentTimeMillis() + Alerts.fiveMinutes)) {
+                val item = requireNotNull(store.moveReminder(id(args), System.currentTimeMillis() + options.snooze * 60000L)) {
                     "This reminder no longer exists."
                 }
                 Reminders.cancel(context, item.id)

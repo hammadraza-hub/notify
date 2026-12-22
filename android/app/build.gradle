@@ -89,11 +89,11 @@ android {
 
     namespace 'com.priorityalerts.mobile'
     defaultConfig {
-        applicationId 'com.priorityalerts.mobile'
+        applicationId 'notify.notificationassist.alertapp'
         minSdkVersion Math.max(rootProject.ext.minSdkVersion as int, 26)
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "0.2.0"
+        versionCode 4
+        versionName "0.2.2"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
