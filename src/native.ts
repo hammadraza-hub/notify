@@ -58,7 +58,7 @@ const nativeModule = requireOptionalNativeModule<PriorityAlertsModule>('Priority
 
 function requireModule() {
   if (!nativeModule) {
-    throw new Error('Priority Alerts needs its Android build to access notifications.');
+      throw new Error('Notify needs its Android build to access notifications.');
   }
   return nativeModule;
 }

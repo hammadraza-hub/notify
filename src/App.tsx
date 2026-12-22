@@ -74,7 +74,7 @@ function Dashboard() {
       setFailure('');
     } catch (error) {
       if (stamp === generation.current) {
-        setFailure(error instanceof Error ? error.message : 'Could not load Priority Alerts.');
+          setFailure(error instanceof Error ? error.message : 'Could not load Notify.');
       }
     }
   }, [filter, page]);
@@ -188,7 +188,7 @@ function Dashboard() {
           <Icon name="zap" size={21} color={colors.brandInk} />
         </View>
         <Text accessibilityRole="header" className="flex-1 text-xl font-extrabold tracking-tight text-ink">
-          {tab === 'monitor' ? 'Priority Alerts' : tabs.find((item) => item.id === tab)?.label}
+          {tab === 'monitor' ? 'Notify' : tabs.find((item) => item.id === tab)?.label}
         </Text>
         {state && tab === 'history' && (history.length > 0 || query || page > 0) ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Clear saved history" onPress={clearHistory} className="size-10 items-center justify-center rounded-xl bg-surface">
@@ -204,7 +204,7 @@ function Dashboard() {
 
       {!alerts.supported ? (
         <View className="flex-1 p-5">
-          <Empty icon="smartphone" title="Android build required" detail="Install the Priority Alerts Android build to access notification history and reminders." />
+          <Empty icon="smartphone" title="Android build required" detail="Install the Notify Android build to access notification history and reminders." />
         </View>
       ) : !state ? (
         <View className="flex-1 items-center justify-center gap-3 p-5">
@@ -213,7 +213,7 @@ function Dashboard() {
               <Text accessibilityRole="alert" className="text-center text-muted">{failure}</Text>
               <Button label="Retry" onPress={refresh} />
             </>
-          ) : <ActivityIndicator color={colors.brandDark} accessibilityLabel="Loading Priority Alerts" />}
+            ) : <ActivityIndicator color={colors.brandDark} accessibilityLabel="Loading Notify" />}
         </View>
       ) : (
         <ScrollView

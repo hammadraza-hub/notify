@@ -20,7 +20,7 @@
             android:theme="@style/PriorityRingingTheme" />
         <service
             android:name="com.priorityalerts.mobile.CaptureService"
-            android:label="Priority Alerts"
+            android:label="Notify"
             android:exported="false"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>

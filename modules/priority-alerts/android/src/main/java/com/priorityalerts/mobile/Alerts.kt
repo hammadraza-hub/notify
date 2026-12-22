@@ -49,7 +49,7 @@ internal object Alerts {
         )
         manager.createNotificationChannel(
             NotificationChannel(reminders, "Reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Reminders you schedule in Priority Alerts."
+                description = "Reminders you schedule in Notify."
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
         )

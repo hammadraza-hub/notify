@@ -71,7 +71,7 @@ class RingingActivity : Activity() {
             setBackgroundColor(backgroundColor)
         }
         root.addView(TextView(this).apply {
-            text = "PRIORITY ALERTS"
+            text = "NOTIFY"
             textSize = 13f
             letterSpacing = 0.2f
             gravity = Gravity.CENTER

@@ -45,12 +45,12 @@ class PriorityAlertsModule : Module() {
         }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("deviceAction") { action: String, source: String? ->
-            val activity = checkNotNull(appContext.currentActivity) { "Priority Alerts is not visible." }
+            val activity = checkNotNull(appContext.currentActivity) { "Notify is not visible." }
             handleDeviceAction(activity, action, source)
         }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("pickReminderDate") { initial: Double, promise: Promise ->
-            val activity = checkNotNull(appContext.currentActivity) { "Priority Alerts is not visible." }
+            val activity = checkNotNull(appContext.currentActivity) { "Notify is not visible." }
             pickReminderDate(activity, initial.toLong(), promise)
         }.runOnQueue(Queues.MAIN)
 

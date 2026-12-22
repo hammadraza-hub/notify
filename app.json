@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Priority Alerts",
+    "name": "Notify",
     "slug": "priority-alerts",
     "version": "0.2.0",
     "platforms": ["android"],

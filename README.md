@@ -1,6 +1,6 @@
-# Priority Alerts
+# Notify
 
-Priority Alerts is an Android app for monitoring notifications, sounding alarms for urgent keywords, keeping a searchable history, and scheduling reminders. The React Native screens use NativeWind 5 and Tailwind CSS 4. The primary Upwork logo green is `#14A800`. The Android notification listener and alarms are implemented in Kotlin.
+Notify is an Android app for monitoring notifications, sounding alarms for urgent keywords, keeping a searchable history, and scheduling reminders. The React Native screens use NativeWind 5 and Tailwind CSS 4. The primary Upwork logo green is `#14A800`. The Android notification listener and alarms are implemented in Kotlin.
 
 ## Run locally
 
